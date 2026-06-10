@@ -1,0 +1,1270 @@
+<template>
+  <div class="flow-editor">
+    <!-- 顶部工具栏 -->
+    <div class="toolbar">
+      <div class="toolbar-left">
+        <h3 class="editor-title">流程图编辑器</h3>
+      </div>
+      <div class="toolbar-center">
+        <el-button
+          size="small"
+          :type="rubberBandActive ? 'primary' : 'default'"
+          icon="el-icon-thumb"
+          @click="toggleRubberBand"
+        >
+          框选
+        </el-button>
+        <el-button size="small" icon="el-icon-rank" @click="handleCenterCanvas">
+          回到中心
+        </el-button>
+        <el-button size="small" icon="el-icon-full-screen" @click="handleFitToContent">
+          自适应
+        </el-button>
+        <el-divider direction="vertical" />
+        <el-button
+          size="small"
+          :disabled="!canUndo"
+          icon="el-icon-back"
+          @click="handleUndo"
+        >
+          撤销
+        </el-button>
+        <el-button
+          size="small"
+          :disabled="!canRedo"
+          icon="el-icon-right"
+          @click="handleRedo"
+        >
+          重做
+        </el-button>
+      </div>
+      <div class="toolbar-right">
+        <el-button size="small" icon="el-icon-refresh" @click="handleReset">
+          重置
+        </el-button>
+        <el-button size="small" type="primary" icon="el-icon-video-play" @click="handleRun">
+          运行
+        </el-button>
+      </div>
+    </div>
+
+    <!-- 主内容区域 -->
+    <div class="editor-content">
+      <!-- 左侧节点面板 -->
+      <div class="node-panel" :style="{ width: nodePanelWidth + 'px' }">
+        <div class="panel-title">节点类型</div>
+        <div
+          v-for="(nodeType, index) in nodeTypes"
+          :key="index"
+          class="node-template"
+          draggable="true"
+          @dragstart="handleDragStart($event, nodeType)"
+        >
+          <span class="node-icon">{{ nodeType.icon }}</span>
+          <span class="node-label">{{ nodeType.label }}</span>
+        </div>
+      </div>
+
+      <!-- 左面板拖拽手柄 -->
+      <div class="resize-handle left-handle" @mousedown="startResize('left', $event)" />
+
+      <!-- 画布容器 -->
+      <div ref="graphContainer" class="graph-container" @dragover.prevent="handleDragOver" @drop="handleDrop">
+        <!-- 缩放控件 - 画布左下角 -->
+        <div class="zoom-controls-wrapper">
+          <ZoomControls v-if="graph" :graph="graph" />
+        </div>
+        <!-- 缩略图 - 画布右下角 -->
+        <MinimapPanel v-if="graph" :graph="graph" />
+      </div>
+
+      <!-- 右面板拖拽手柄 -->
+      <div class="resize-handle right-handle" @mousedown="startResize('right', $event)" />
+
+      <!-- 右侧属性面板 -->
+      <div class="property-panel" :style="{ width: propertyPanelWidth + 'px' }">
+        <div class="panel-title">属性面板</div>
+        <div v-if="selectedNodeId" class="node-properties">
+          <div class="property-item">
+            <label>节点 ID</label>
+            <span>{{ selectedNodeId }}</span>
+          </div>
+          <div class="property-item">
+            <label>节点名称</label>
+            <el-input ref="labelInput" v-model="editLabel" size="small" @change="updateNodeLabel" @blur="updateNodeLabel" />
+          </div>
+          <div class="property-item">
+            <label>节点类型</label>
+            <span>{{ selectedNodeTypeText }}</span>
+          </div>
+          <div class="property-item">
+            <label>位置</label>
+            <span>{{ selectedNodePosText }}</span>
+          </div>
+        </div>
+        <div v-else class="empty-tip">
+          请选择一个节点
+        </div>
+      </div>
+    </div>
+
+      <!-- 底部状态栏 -->
+    <div class="status-bar">
+      <div class="status-left">
+        <span>节点数: {{ nodeCount }}</span>
+        <span>连线数: {{ edgeCount }}</span>
+        <span>缩放: {{ zoomPercent }}%</span>
+      </div>
+      <div class="status-right">
+        <span>快捷键: Delete删除 | Ctrl+C复制 | Ctrl+V粘贴 | Ctrl+Z撤销 | Ctrl+Shift+Z重做</span>
+      </div>
+    </div>
+
+    <!-- 全局节点下拉菜单（fixed 定位，脱离 SVG 层叠上下文，始终在最上层） -->
+    <div
+      v-if="nodeMenuVisible"
+      class="global-node-menu"
+      :style="{ left: nodeMenuX + 'px', top: nodeMenuY + 'px' }"
+      v-click-outside="closeNodeMenu"
+    >
+      <div
+        v-for="item in nodeMenuItems"
+        :key="item.action"
+        class="dropdown-item"
+        @click.stop="onGlobalMenuClick(item)"
+      >
+        <i :class="item.icon"></i>
+        <span>{{ item.label }}</span>
+      </div>
+    </div>
+  </div>
+</template>
+
+<script>
+import ZoomControls from './ZoomControls.vue'
+import MinimapPanel from './MinimapPanel.vue'
+import {
+  createGraph,
+  addNode,
+  addEdge,
+  getNodeData
+} from '../utils/graphHelper'
+import { sampleNodes, defaultDropdownMenus } from '../config/nodeConfig'
+import { sampleEdges } from '../config/edgeConfig'
+
+export default {
+  name: 'FlowEditor',
+
+  components: {
+    ZoomControls,
+    MinimapPanel
+  },
+
+  data() {
+    return {
+      // X6 Graph 实例（不在响应式中）
+      graph: null,
+      // 当前选中节点 ID
+      selectedNodeId: null,
+      // 节点计数
+      nodeCount: 0,
+      edgeCount: 0,
+      // 缩放百分比
+      zoomPercent: 100,
+      // 面板宽度
+      nodePanelWidth: 180,
+      propertyPanelWidth: 240,
+      // 节点名称编辑
+      editLabel: '',
+      // 剪贴板（支持多个节点，存储相对位置）
+      clipboard: null,
+      // 剪贴板中节点包围盒的左上角（用于粘贴定位）
+      clipboardBaseX: 0,
+      clipboardBaseY: 0,
+      // 粘贴次数计数（用于累计偏移）
+      pasteCount: 0,
+      // 框选模式
+      rubberBandActive: false,
+      // 撤销/重做可用状态
+      canUndo: false,
+      canRedo: false,
+      // 全局节点下拉菜单状态（脱离 SVG 层叠上下文）
+      nodeMenuVisible: false,
+      nodeMenuX: 0,
+      nodeMenuY: 0,
+      nodeMenuItems: [],
+      nodeMenuNodeData: null,
+      // 节点类型列表
+      nodeTypes: [
+        { type: 'start', label: '开始节点', icon: '▶' },
+        { type: 'process', label: '处理节点', icon: '⚙' },
+        { type: 'decision', label: '判断节点', icon: '◆' },
+        { type: 'end', label: '结束节点', icon: '⏹' }
+      ]
+    }
+  },
+
+  computed: {
+    // 选中节点的位置文本（不返回 X6 实例，避免 Vue 代理破坏）
+    selectedNodePosText() {
+      const node = this.getSelectedNode()
+      if (!node) return ''
+      const pos = node.getPosition()
+      return `X: ${Math.round(pos.x)}, Y: ${Math.round(pos.y)}`
+    },
+    // 选中节点的类型文本
+    selectedNodeTypeText() {
+      const node = this.getSelectedNode()
+      if (!node) return ''
+      return getNodeData(node).nodeType || ''
+    }
+  },
+
+  // ===================== 监听 =====================
+  watch: {
+    // 面板宽度变化时，通知 X6 重新计算画布大小
+    nodePanelWidth() {
+      this.$nextTick(() => {
+        if (this.graph) this.graph.resize()
+      })
+    },
+    propertyPanelWidth() {
+      this.$nextTick(() => {
+        if (this.graph) this.graph.resize()
+      })
+    }
+  },
+
+  mounted() {
+    this.initGraph()
+    this.loadSampleData()
+    this.bindEvents()
+    this.bindKeyboard()
+    // 监听缩放变化，更新状态栏百分比
+    if (this.graph) {
+      this.graph.on('scale', ({ sx }) => {
+        this.zoomPercent = Math.round(sx * 100)
+      })
+      // 监听 history 变化，更新撤销/重做按钮状态
+      this.graph.on('history:change', () => {
+        this.updateUndoRedoState()
+      })
+      // 初始化按钮状态
+      this.$nextTick(() => this.updateUndoRedoState())
+    }
+    // 窗口缩放时通知 X6 重新计算画布大小
+    this._onResize = () => {
+      if (this.graph) this.graph.resize()
+    }
+    window.addEventListener('resize', this._onResize)
+  },
+
+  beforeDestroy() {
+    this.unbindKeyboard()
+    // 移除窗口缩放监听
+    if (this._onResize) {
+      window.removeEventListener('resize', this._onResize)
+    }
+    if (this.graph) {
+      this.graph.dispose()
+    }
+  },
+
+  methods: {
+    // ===================== 工具方法 =====================
+
+    /**
+     * 获取当前选中的节点原始实例（不经过 Vue 响应式代理）
+     */
+    getSelectedNode() {
+      if (!this.graph || !this.selectedNodeId) return null
+      return this.graph.getCellById(this.selectedNodeId)
+    },
+
+    // ===================== 初始化 =====================
+
+    /**
+     * 初始化 X6 画布
+     */
+    initGraph() {
+      const container = this.$refs.graphContainer
+
+      // 创建 Graph 实例
+      this.graph = createGraph(container, {
+        width: container.clientWidth,
+        height: container.clientHeight
+      })
+
+      // 挂载到 window 方便调试
+      window.__x6_graph_instance = this.graph
+
+      console.log('✅ X6 Graph 初始化成功')
+    },
+
+    /**
+     * 加载示例数据
+     */
+    loadSampleData() {
+      if (!this.graph) return
+
+      // 添加示例节点
+      sampleNodes.forEach(nodeData => {
+        addNode(this.graph, nodeData)
+      })
+
+      // 添加示例连线（使用 addEdge 包装函数，支持 sourcePort/targetPort）
+      sampleEdges.forEach(edgeData => {
+        addEdge(this.graph, edgeData)
+      })
+
+      this.updateCounts()
+      console.log('✅ 示例数据加载完成')
+    },
+
+    // ===================== 事件绑定 =====================
+
+    /**
+     * 绑定画布事件
+     */
+    bindEvents() {
+      if (!this.graph) return
+
+      // 节点选中
+      this.graph.on('node:selected', ({ node }) => {
+        this.selectedNodeId = node.id
+        this.editLabel = getNodeData(node).label || ''
+        this.closeNodeMenu()
+      })
+
+      // 点击空白取消选中
+      this.graph.on('blank:click', () => {
+        this.selectedNodeId = null
+        this.editLabel = ''
+        this.closeNodeMenu()
+      })
+
+      // 节点删除
+      this.graph.on('node:removed', () => {
+        this.selectedNodeId = null
+        this.editLabel = ''
+        this.updateCounts()
+      })
+
+      // 连线增删
+      this.graph.on('edge:added', () => this.updateCounts())
+      this.graph.on('edge:removed', () => this.updateCounts())
+
+      // 缩放变化
+      this.graph.on('scale', ({ sx }) => {
+        this.zoomPercent = Math.round(sx * 100)
+      })
+
+      // 节点菜单打开（全局浮动菜单，脱离 SVG 层叠上下文）
+      this.graph.on('node:menu:open', ({ x, y, menus, nodeData }) => {
+        this.nodeMenuX = x
+        this.nodeMenuY = y
+        this.nodeMenuItems = menus
+        this.nodeMenuNodeData = nodeData
+        this.nodeMenuVisible = true
+      })
+
+      // 节点菜单点击
+      this.graph.on('node:menu:click', (data) => {
+        this.handleNodeMenuClick(data)
+      })
+
+      // 快速连接（自定义按钮触发）
+      this.graph.on('node:quick-connect', ({ nodeId, portId }) => {
+        this.handleQuickConnect(nodeId, portId)
+      })
+
+      // 节点双击编辑标签
+      this.graph.on('node:dblclick', ({ node }) => {
+        this.selectedNodeId = node.id
+        this.editLabel = getNodeData(node).label || ''
+        this.$nextTick(() => {
+          const input = document.querySelector('.property-panel .el-input__inner')
+          if (input) input.focus()
+        })
+      })
+
+      // 连线单击编辑标签（改为单击，原 dblclick）
+      this.graph.on('edge:click', ({ edge }) => {
+        this.handleEdgeLabelEdit(edge)
+      })
+    },
+
+    /**
+     * 绑定键盘快捷键
+     */
+    bindKeyboard() {
+      this._onKeyDown = (e) => {
+        if (!this.graph) return
+
+        // 忽略在输入框中的按键
+        const tag = e.target.tagName.toLowerCase()
+        if (tag === 'input' || tag === 'textarea') return
+
+        const isCtrl = e.ctrlKey || e.metaKey
+
+        // Delete / Backspace 删除选中元素
+        if (e.key === 'Delete' || e.key === 'Backspace') {
+          e.preventDefault()
+          this.handleDeleteSelected()
+        }
+
+        // Ctrl+C 复制
+        if (isCtrl && e.key === 'c') {
+          e.preventDefault()
+          this.handleCopy()
+        }
+
+        // Ctrl+V 粘贴
+        if (isCtrl && e.key === 'v') {
+          e.preventDefault()
+          this.handlePaste()
+        }
+
+        // Ctrl+Z 撤销
+        if (isCtrl && e.key === 'z') {
+          e.preventDefault()
+          this.handleUndo()
+        }
+
+        // Ctrl+Shift+Z 或 Ctrl+Y 重做
+        if ((isCtrl && e.shiftKey && e.key === 'z') || (isCtrl && e.key === 'y')) {
+          e.preventDefault()
+          this.handleRedo()
+        }
+
+        // Ctrl+A 全选
+        if (isCtrl && e.key === 'a') {
+          e.preventDefault()
+          this.graph.selectAll()
+        }
+      }
+
+      document.addEventListener('keydown', this._onKeyDown)
+    },
+
+    /**
+     * 解绑键盘事件
+     */
+    unbindKeyboard() {
+      if (this._onKeyDown) {
+        document.removeEventListener('keydown', this._onKeyDown)
+      }
+    },
+
+    // ===================== 节点操作 =====================
+
+    /**
+     * 关闭全局节点下拉菜单
+     */
+    closeNodeMenu() {
+      this.nodeMenuVisible = false
+    },
+
+    /**
+     * 全局菜单项点击
+     */
+    onGlobalMenuClick(item) {
+      this.closeNodeMenu()
+      this.handleNodeMenuClick({
+        action: item.action,
+        nodeData: this.nodeMenuNodeData
+      })
+    },
+
+    /**
+     * 处理节点菜单点击
+     */
+    handleNodeMenuClick(data) {
+      const { action, nodeData } = data
+
+      switch (action) {
+        case 'edit':
+          if (this.graph) {
+            const node = this.graph.getCellById(nodeData.id)
+            if (node) {
+              this.selectedNodeId = node.id
+              this.editLabel = getNodeData(node).label || ''
+              // 聚焦输入框，让用户直接编辑
+              this.$nextTick(() => {
+                const input = this.$refs.labelInput
+                if (input && input.focus) input.focus()
+              })
+            }
+          }
+          break
+        case 'delete':
+          this.graph.removeNode(nodeData.id)
+          this.selectedNodeId = null
+          this.editLabel = ''
+          this.$message.success('节点已删除')
+          this.updateCounts()
+          break
+        case 'setPorts':
+          this.handleSetPorts(nodeData.id)
+          break
+        case 'copy':
+          this.handleCopyNode(nodeData)
+          break
+        default:
+          console.log('未知操作:', action)
+      }
+    },
+
+    /**
+     * 设置连接桩（动态控制每个方向的数量，均匀分布）
+     */
+    handleSetPorts(nodeId) {
+      if (!this.graph) return
+      const node = this.graph.getCellById(nodeId)
+      if (!node) return
+
+      // 统计当前各方向连接桩数量
+      const ports = node.getPorts()
+      const current = { left: 0, right: 0, top: 0, bottom: 0 }
+      ports.forEach(p => {
+        if (p.group && current[p.group] !== undefined) current[p.group]++
+      })
+
+      this.$msgbox({
+        title: '设置连接桩',
+        message: `
+          <div style="padding: 8px 0;">
+            <p style="margin-bottom: 12px; color: #666;">设置各方向连接桩数量（0~5）：</p>
+            <div style="margin-bottom: 10px;">
+              <label style="display:inline-block;width:50px;">左侧</label>
+              <input id="port-cfg-left" type="number" min="0" max="5" value="${current.left}" style="width:60px;padding:4px;border:1px solid #dcdfe6;border-radius:4px;">
+            </div>
+            <div style="margin-bottom: 10px;">
+              <label style="display:inline-block;width:50px;">右侧</label>
+              <input id="port-cfg-right" type="number" min="0" max="5" value="${current.right}" style="width:60px;padding:4px;border:1px solid #dcdfe6;border-radius:4px;">
+            </div>
+            <div style="margin-bottom: 10px;">
+              <label style="display:inline-block;width:50px;">顶部</label>
+              <input id="port-cfg-top" type="number" min="0" max="5" value="${current.top}" style="width:60px;padding:4px;border:1px solid #dcdfe6;border-radius:4px;">
+            </div>
+            <div style="margin-bottom: 10px;">
+              <label style="display:inline-block;width:50px;">底部</label>
+              <input id="port-cfg-bottom" type="number" min="0" max="5" value="${current.bottom}" style="width:60px;padding:4px;border:1px solid #dcdfe6;border-radius:4px;">
+            </div>
+            <p style="margin-top: 8px; color: #999; font-size: 12px;">同一方向的多个连接桩会自动均匀分布。</p>
+          </div>
+        `,
+        dangerouslyUseHTMLString: true,
+        showCancelButton: true,
+        confirmButtonText: '确定',
+        cancelButtonText: '取消'
+      }).then(() => {
+        const readVal = (id) => {
+          const el = document.getElementById(id)
+          const v = el ? parseInt(el.value, 10) : 0
+          return isNaN(v) ? 0 : Math.max(0, Math.min(5, v))
+        }
+        const cfg = {
+          left: readVal('port-cfg-left'),
+          right: readVal('port-cfg-right'),
+          top: readVal('port-cfg-top'),
+          bottom: readVal('port-cfg-bottom')
+        }
+
+        // 重新构建 ports.items（保留 groups 定义，只替换 items）
+        const items = []
+        Object.keys(cfg).forEach(group => {
+          for (let i = 0; i < cfg[group]; i++) {
+            items.push({ id: `port-${group}-${i}`, group })
+          }
+        })
+
+        node.prop('ports/items', items)
+        this.$message.success('连接桩已更新')
+      }).catch(() => {})
+    },
+
+    /**
+     * 快速连接（自定义按钮触发）
+     * 从指定节点的输出桩连接到最近的节点的输入桩
+     */
+    handleQuickConnect(nodeId, portId) {
+      if (!this.graph) return
+
+      const sourceNode = this.graph.getCellById(nodeId)
+      if (!sourceNode) return
+
+      // 找到最近的节点作为目标
+      const nodes = this.graph.getNodes()
+      const sourcePos = sourceNode.getPosition()
+      let minDist = Infinity
+      let targetNode = null
+
+      nodes.forEach(n => {
+        if (n.id === nodeId) return
+        const pos = n.getPosition()
+        const dist = Math.sqrt(
+          Math.pow(pos.x - sourcePos.x, 2) +
+          Math.pow(pos.y - sourcePos.y, 2)
+        )
+        if (dist < minDist) {
+          minDist = dist
+          targetNode = n
+        }
+      })
+
+      if (!targetNode) {
+        this.$message.warning('没有可连接的节点')
+        return
+      }
+
+      // 动态获取目标节点的第一个左侧连接桩
+      let targetPortId = ''
+      try {
+        const targetPorts = targetNode.getPorts()
+        const leftPort = targetPorts.find(p => p.group === 'left')
+        targetPortId = leftPort ? leftPort.id : (targetPorts[0] || {}).id || ''
+      } catch (e) {
+        targetPortId = ''
+      }
+
+      // 创建连线
+      addEdge(this.graph, {
+        id: `edge-${Date.now()}`,
+        source: nodeId,
+        target: targetNode.id,
+        sourcePort: portId,
+        targetPort: targetPortId,
+        label: '快速连接'
+      })
+
+      this.updateCounts()
+      this.$message.success('已快速连接')
+    },
+
+    /**
+     * 删除选中元素
+     */
+    handleDeleteSelected() {
+      if (!this.graph) return
+      const selected = this.graph.getSelectedCells()
+      if (selected.length === 0) return
+
+      selected.forEach(cell => {
+        if (cell.isNode()) {
+          this.graph.removeNode(cell.id)
+        } else if (cell.isEdge()) {
+          this.graph.removeEdge(cell.id)
+        }
+      })
+
+      this.selectedNodeId = null
+      this.editLabel = ''
+      this.updateCounts()
+      this.$message.success('已删除')
+    },
+
+    /**
+     * 复制选中节点（支持多选）
+     */
+    handleCopy() {
+      if (!this.graph) return
+      const selected = this.graph.getSelectedCells().filter(c => c.isNode())
+      if (selected.length === 0) {
+        this.$message.warning('请先选择一个或多个节点')
+        return
+      }
+
+      // 计算选中节点的包围盒，用于计算相对位置
+      let minX = Infinity
+      let minY = Infinity
+      selected.forEach(node => {
+        const pos = node.getPosition()
+        minX = Math.min(minX, pos.x)
+        minY = Math.min(minY, pos.y)
+      })
+
+      // 存储包围盒左上角，供粘贴时定位使用
+      this.clipboardBaseX = minX
+      this.clipboardBaseY = minY
+
+      // 构建剪贴板数据（存储相对位置）
+      this.clipboard = selected.map(node => {
+        const pos = node.getPosition()
+        const size = node.getSize()
+        return {
+          data: { ...getNodeData(node) },
+          width: size.width,
+          height: size.height,
+          relX: pos.x - minX,
+          relY: pos.y - minY
+        }
+      })
+
+      this.pasteCount = 0
+      const tip = selected.length === 1 ? '已复制 1 个节点' : `已复制 ${selected.length} 个节点`
+      this.$message.success(tip)
+    },
+
+    /**
+     * 粘贴节点（支持多选粘贴）
+     */
+    handlePaste() {
+      if (!this.graph || !this.clipboard || this.clipboard.length === 0) {
+        this.$message.warning('剪贴板为空')
+        return
+      }
+
+      // 每次粘贴递增偏移量，避免新节点完全盖住旧节点
+      this.pasteCount += 1
+      const offset = this.pasteCount * 60
+
+      // 以复制时的包围盒左上角为基准，加上累计偏移
+      const baseX = this.clipboardBaseX + offset
+      const baseY = this.clipboardBaseY + offset
+
+      const newIds = []
+      this.clipboard.forEach((item, index) => {
+        const newId = `node-${Date.now()}-${index}`
+        addNode(this.graph, {
+          id: newId,
+          x: baseX + item.relX,
+          y: baseY + item.relY,
+          width: item.width,
+          height: item.height,
+          data: {
+            ...item.data,
+            label: this.clipboard.length === 1
+              ? `${item.data.label} (副本)`
+              : item.data.label
+          }
+        })
+        newIds.push(newId)
+      })
+
+      // 粘贴后自动选中新节点
+      this.graph.resetSelection()
+      newIds.forEach(id => {
+        const cell = this.graph.getCellById(id)
+        if (cell) this.graph.select(cell)
+      })
+
+      this.updateCounts()
+      this.$message.success(`已粘贴 ${this.clipboard.length} 个节点`)
+    },
+
+    /**
+     * 复制指定节点（右键菜单调用，存入剪贴板）
+     */
+    handleCopyNode(nodeData) {
+      if (!this.graph) return
+      const node = this.graph.getCellById(nodeData.id)
+      if (!node) return
+
+      this.clipboard = [{
+        data: { ...getNodeData(node) },
+        width: node.getSize().width,
+        height: node.getSize().height,
+        relX: 0,
+        relY: 0
+      }]
+      this.pasteCount = 0
+      this.$message.success('已复制节点')
+    },
+
+    /**
+     * 处理连线标签编辑
+     */
+    handleEdgeLabelEdit(edge) {
+      this.$prompt('请输入标签文字', '编辑连线标签', {
+        confirmButtonText: '确定',
+        cancelButtonText: '取消',
+        inputValue: edge.getLabels()[0]?.attrs?.text?.text || ''
+      }).then(({ value }) => {
+        // X6 3.x: setLabels 接受 labels 数组或字符串数组
+        edge.setLabels(value ? [{
+          attrs: {
+            text: {
+              text: value,
+              fill: '#333',
+              fontSize: 12,
+              fontWeight: 400
+            }
+          }
+        }] : [])
+        this.$message.success('标签已更新')
+      }).catch(() => {})
+    },
+
+    // ===================== 拖拽 =====================
+
+    /**
+     * 处理拖拽开始
+     */
+    handleDragStart(event, nodeType) {
+      event.dataTransfer.effectAllowed = 'copy'
+      event.dataTransfer.setData('application/x6-node', JSON.stringify(nodeType))
+    },
+
+    /**
+     * 处理拖拽悬停
+     */
+    handleDragOver(event) {
+      event.preventDefault()
+      event.dataTransfer.dropEffect = 'copy'
+    },
+
+    /**
+     * 处理拖拽放置
+     */
+    handleDrop(event) {
+      if (!this.graph) return
+      event.preventDefault()
+
+      const data = event.dataTransfer.getData('application/x6-node')
+      if (!data) return
+
+      try {
+        const nodeType = JSON.parse(data)
+        // X6 3.x 坐标转换：clientToGraphPoint 将视口坐标转为画布坐标
+        const point = this.graph.coord.clientToGraphPoint(event.clientX, event.clientY)
+
+        addNode(this.graph, {
+          id: `node-${Date.now()}`,
+          x: point.x - 100,
+          y: point.y - 40,
+          width: 200,
+          height: 80,
+          data: {
+            label: nodeType.label,
+            nodeType: nodeType.type,
+            icon: nodeType.icon,
+            dropdownMenus: defaultDropdownMenus
+          }
+        })
+
+        this.updateCounts()
+      } catch (err) {
+        console.error('拖拽放置失败:', err)
+        this.$message.error('放置节点失败')
+      }
+    },
+
+    // ===================== 工具栏操作 =====================
+
+    /**
+     * 更新节点名称
+     */
+    updateNodeLabel() {
+      const node = this.getSelectedNode()
+      if (!node || !this.editLabel.trim()) return
+      // 直接 setData 传入要更新的字段，X6 3.x 默认深合并
+      // 注意：不要先 getNodeData() 再修改，因为 getData() 返回的是 store 内部引用，
+      // 直接修改会导致 setData 时新旧数据相等，无法触发 change:data 事件
+      node.setData({ label: this.editLabel.trim() })
+    },
+
+    /**
+     * 回到画布中心
+     * 保持当前缩放比例，平移画布使内容居中显示
+     * 与"自适应"的区别：自适应会缩放+平移，回到中心只平移不改缩放
+     */
+    handleCenterCanvas() {
+      if (!this.graph) return
+      const container = this.$refs.graphContainer
+      if (!container) return
+      // 用 DOM 实际尺寸同步 X6 内部状态，确保 centerContent 计算准确
+      this.graph.resize(container.clientWidth, container.clientHeight)
+      this.graph.centerContent()
+    },
+
+    /**
+     * 自适应展示全部图案
+     * 使用 transform.zoomToFit：先缩放 fit 内容，再显式 centerPoint 居中
+     */
+    handleFitToContent() {
+      if (!this.graph) return
+      const container = this.$refs.graphContainer
+      if (!container) return
+      // 用 DOM 实际尺寸同步 X6 内部状态
+      this.graph.resize(container.clientWidth, container.clientHeight)
+      // zoomToFit = scale to fit + explicit centerPoint
+      this.graph.transform.zoomToFit({
+        padding: 60,
+        maxScale: 3
+      })
+    },
+
+    /**
+     * 重置画布（完全清空，回到全新空白状态）
+     */
+    handleReset() {
+      if (!this.graph) return
+      this.$confirm('确定要重置画布吗？所有内容将被清空，且无法通过撤销恢复。', '提示', {
+        confirmButtonText: '确定',
+        cancelButtonText: '取消',
+        type: 'warning'
+      }).then(() => {
+        // 清空画布所有内容
+        this.graph.clearCells()
+        // 重置状态
+        this.selectedNodeId = null
+        this.editLabel = ''
+        this.canUndo = false
+        this.canRedo = false
+        // 重置缩放和平移，回到默认视图
+        this.graph.scale(1)
+        this.graph.translate(0, 0)
+        this.zoomPercent = 100
+        this.$message.success('画布已重置，现在是全新空白画布')
+      }).catch(() => {})
+    },
+
+    handleRun() {
+      this.$message.info('运行功能开发中...')
+    },
+
+    /**
+     * 切换框选模式
+     * 框选和平移互斥：开启框选时禁用平移，关闭框选时恢复平移
+     */
+    toggleRubberBand() {
+      if (!this.graph) return
+      const selection = this.graph.getPlugin ? this.graph.getPlugin('selection') : null
+      if (!selection) {
+        this.$message.warning('选择插件未加载')
+        return
+      }
+      if (this.rubberBandActive) {
+        // 关闭框选 → 启用平移
+        selection.disableRubberband()
+        this.graph.enablePanning()
+        this.rubberBandActive = false
+        this.$message.info('框选已关闭，拖拽平移画布')
+      } else {
+        // 开启框选 → 禁用平移
+        selection.enableRubberband()
+        this.graph.disablePanning()
+        this.rubberBandActive = true
+        this.$message.info('框选已开启，拖拽框选节点（右键拖拽仍可平移）')
+      }
+    },
+
+    /**
+     * 撤销
+     */
+    handleUndo() {
+      if (!this.graph) return
+      if (this.graph.canUndo()) {
+        this.graph.undo()
+        this.updateUndoRedoState()
+        this.updateCounts()
+      }
+    },
+
+    /**
+     * 重做
+     */
+    handleRedo() {
+      if (!this.graph) return
+      if (this.graph.canRedo()) {
+        this.graph.redo()
+        this.updateUndoRedoState()
+        this.updateCounts()
+      }
+    },
+
+    /**
+     * 更新撤销/重做按钮状态
+     */
+    updateUndoRedoState() {
+      if (!this.graph) return
+      this.canUndo = this.graph.canUndo()
+      this.canRedo = this.graph.canRedo()
+    },
+
+    // ===================== 工具 =====================
+
+    /**
+     * 开始拖拽调整面板宽度
+     */
+    startResize(panel, event) {
+      event.preventDefault()
+      const startX = event.clientX
+      const startLeftWidth = this.nodePanelWidth
+      const startRightWidth = this.propertyPanelWidth
+
+      const onMouseMove = (e) => {
+        if (panel === 'left') {
+          const delta = e.clientX - startX
+          this.nodePanelWidth = Math.max(120, Math.min(400, startLeftWidth + delta))
+        } else {
+          const delta = startX - e.clientX
+          this.propertyPanelWidth = Math.max(180, Math.min(500, startRightWidth + delta))
+        }
+      }
+
+      const onMouseUp = () => {
+        document.removeEventListener('mousemove', onMouseMove)
+        document.removeEventListener('mouseup', onMouseUp)
+        document.body.style.cursor = ''
+        document.body.style.userSelect = ''
+      }
+
+      document.body.style.cursor = 'col-resize'
+      document.body.style.userSelect = 'none'
+      document.addEventListener('mousemove', onMouseMove)
+      document.addEventListener('mouseup', onMouseUp)
+    },
+
+    /**
+     * 更新计数
+     */
+    updateCounts() {
+      if (!this.graph) return
+      this.nodeCount = this.graph.getNodes().length
+      this.edgeCount = this.graph.getEdges().length
+    }
+  },
+
+  directives: {
+    'click-outside': {
+      bind(el, binding, vnode) {
+        el.clickOutsideEvent = function(event) {
+          if (!(el === event.target || el.contains(event.target))) {
+            vnode.context[binding.expression]()
+          }
+        }
+        document.addEventListener('click', el.clickOutsideEvent)
+      },
+      unbind(el) {
+        document.removeEventListener('click', el.clickOutsideEvent)
+      }
+    }
+  }
+}
+</script>
+
+<style scoped>
+.flow-editor {
+  position: relative;
+  width: 100%;
+  height: 100vh;
+  display: flex;
+  flex-direction: column;
+  background: #f5f5f5;
+}
+
+/* 工具栏 */
+.toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 0 16px;
+  height: 56px;
+  background: #fff;
+  border-bottom: 1px solid #e8e8e8;
+  z-index: 10;
+  flex-shrink: 0;
+}
+
+.toolbar-left {
+  display: flex;
+  align-items: center;
+}
+
+.editor-title {
+  font-size: 16px;
+  font-weight: 600;
+  color: #333;
+  margin: 0;
+}
+
+.toolbar-center {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.toolbar-right {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+/* 主内容区域 */
+.editor-content {
+  flex: 1;
+  display: flex;
+  overflow: hidden;
+  position: relative;
+}
+
+/* 左侧节点面板 */
+.node-panel {
+  background: #fff;
+  border-right: 1px solid #e8e8e8;
+  padding: 12px;
+  overflow-y: auto;
+  flex-shrink: 0;
+}
+
+.panel-title {
+  font-size: 13px;
+  font-weight: 600;
+  color: #666;
+  margin-bottom: 12px;
+}
+
+.node-template {
+  display: flex;
+  align-items: center;
+  padding: 8px 12px;
+  margin-bottom: 8px;
+  background: #fafafa;
+  border: 1px solid #e8e8e8;
+  border-radius: 4px;
+  cursor: move;
+  transition: all 0.2s;
+  user-select: none;
+}
+
+.node-template:hover {
+  background: #EFF4FF;
+  border-color: #5F95FF;
+}
+
+.node-icon {
+  font-size: 18px;
+  margin-right: 8px;
+}
+
+.node-label {
+  font-size: 13px;
+  color: #333;
+}
+
+/* 画布容器 */
+.graph-container {
+  flex: 1;
+  position: relative;
+  overflow: hidden;
+  background: #fff;
+}
+
+/* 拖拽调整宽度手柄 */
+.resize-handle {
+  width: 4px;
+  cursor: col-resize;
+  background: transparent;
+  transition: background 0.2s;
+  flex-shrink: 0;
+  z-index: 5;
+}
+
+.resize-handle:hover,
+.resize-handle:active {
+  background: #5F95FF;
+}
+
+/* 缩放控件 - 画布左下角 */
+.zoom-controls-wrapper {
+  position: absolute;
+  left: 12px;
+  bottom: 12px;
+  z-index: 100;
+}
+
+/* 右侧属性面板 */
+.property-panel {
+  background: #fff;
+  border-left: 1px solid #e8e8e8;
+  padding: 12px;
+  overflow-y: auto;
+  flex-shrink: 0;
+}
+
+.node-properties {
+  font-size: 13px;
+}
+
+.property-item {
+  margin-bottom: 12px;
+}
+
+.property-item label {
+  display: block;
+  color: #999;
+  margin-bottom: 4px;
+  font-size: 12px;
+}
+
+.property-item span {
+  color: #333;
+  font-size: 13px;
+}
+
+.empty-tip {
+  text-align: center;
+  color: #999;
+  font-size: 13px;
+  padding: 40px 0;
+}
+
+/* 状态栏 */
+.status-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 0 16px;
+  height: 28px;
+  background: #fafafa;
+  border-top: 1px solid #e8e8e8;
+  font-size: 12px;
+  color: #999;
+  flex-shrink: 0;
+}
+
+.status-left {
+  display: flex;
+  gap: 16px;
+}
+
+.status-right {
+  color: #bbb;
+  font-size: 11px;
+}
+
+/* 全局节点下拉菜单（fixed 定位，脱离 SVG 层叠上下文） */
+.global-node-menu {
+  position: fixed;
+  background: #fff;
+  border-radius: 6px;
+  box-shadow: 0 4px 16px rgba(0, 0, 0, 0.15);
+  padding: 4px 0;
+  min-width: 120px;
+  z-index: 9999;
+}
+
+.global-node-menu .dropdown-item {
+  display: flex;
+  align-items: center;
+  padding: 8px 14px;
+  cursor: pointer;
+  font-size: 13px;
+  color: #333;
+  transition: background 0.2s;
+  white-space: nowrap;
+}
+
+.global-node-menu .dropdown-item:hover {
+  background: #F5F5F5;
+}
+
+.global-node-menu .dropdown-item i {
+  margin-right: 8px;
+  font-size: 14px;
+  width: 16px;
+  text-align: center;
+}
+</style>
