@@ -176,6 +176,8 @@ export default {
       propertyPanelWidth: 240,
       // 节点名称编辑
       editLabel: '',
+      // 选中节点位置（data 属性，node:moveend 时更新，避免 computed 不响应）
+      selectedNodePosText: '',
       // 剪贴板（支持多个节点，存储相对位置）
       clipboard: null,
       // 剪贴板中节点包围盒的左上角（用于粘贴定位）
@@ -205,13 +207,6 @@ export default {
   },
 
   computed: {
-    // 选中节点的位置文本（不返回 X6 实例，避免 Vue 代理破坏）
-    selectedNodePosText() {
-      const node = this.getSelectedNode()
-      if (!node) return ''
-      const pos = node.getPosition()
-      return `X: ${Math.round(pos.x)}, Y: ${Math.round(pos.y)}`
-    },
     // 选中节点的类型文本
     selectedNodeTypeText() {
       const node = this.getSelectedNode()
@@ -281,6 +276,15 @@ export default {
       return this.graph.getCellById(this.selectedNodeId)
     },
 
+    /**
+     * 更新选中节点的位置文本
+     */
+    updateSelectedNodePos(node) {
+      if (!node) return
+      const pos = node.getPosition()
+      this.selectedNodePosText = `X: ${Math.round(pos.x)}, Y: ${Math.round(pos.y)}`
+    },
+
     // ===================== 初始化 =====================
 
     /**
@@ -333,7 +337,15 @@ export default {
       this.graph.on('node:selected', ({ node }) => {
         this.selectedNodeId = node.id
         this.editLabel = getNodeData(node).label || ''
+        this.updateSelectedNodePos(node)
         this.closeNodeMenu()
+      })
+
+      // 节点位置变化时，更新属性面板位置显示
+      this.graph.on('cell:change:position', ({ cell }) => {
+        if (cell.isNode() && cell.id === this.selectedNodeId) {
+          this.updateSelectedNodePos(cell)
+        }
       })
 
       // 点击空白取消选中
