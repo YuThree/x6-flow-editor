@@ -1,5 +1,5 @@
 <template>
-  <div class="vue-node" :style="nodeStyle">
+  <div class="vue-node" :class="{ selected: localSelected }" :style="nodeStyle">
     <!-- 节点图标 -->
     <div class="node-icon-wrapper" :style="iconWrapperStyle">
       <span class="node-icon">{{ localIcon }}</span>
@@ -38,7 +38,9 @@ export default {
       localBgColor: '#E6F7FF',
       localBorderColor: '#1890FF',
       localMenus: [],
-      localNodeId: ''
+      localNodeId: '',
+      // 是否选中
+      localSelected: false
     }
   },
 
@@ -108,6 +110,7 @@ export default {
       this.localBorderColor = data.borderColor || '#1890FF'
       this.localMenus = data.dropdownMenus || []
       this.localNodeId = data.nodeId || this.rawNode.id
+      this.localSelected = !!data.selected
       // 强制 Vue 重新渲染，确保模板中的 {{ localLabel }} 等绑定更新
       this.$forceUpdate()
     },
@@ -152,6 +155,12 @@ export default {
 
 .vue-node:hover {
   box-shadow: 0 4px 12px rgba(0, 0, 0, 0.1);
+}
+
+.vue-node.selected {
+  outline: 2px dashed #1890FF;
+  outline-offset: 3px;
+  box-shadow: 0 0 0 4px rgba(24, 144, 255, 0.12), 0 4px 16px rgba(24, 144, 255, 0.15);
 }
 
 .node-icon-wrapper {

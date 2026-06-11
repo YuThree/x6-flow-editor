@@ -265,10 +265,24 @@ export function createGraph(container) {
 
   graph.on('node:selected', ({ node }) => {
     togglePortsVisibility(node, true)
+    // 设置选中状态，AgentNode.vue 通过 change:data 事件响应样式变化
+    if (node.getData) {
+      const data = node.getData()
+      if (!data || !data.selected) {
+        node.setData({ selected: true })
+      }
+    }
   })
 
   graph.on('node:unselected', ({ node }) => {
     togglePortsVisibility(node, false)
+    // 清除选中状态
+    if (node.getData) {
+      const data = node.getData()
+      if (data && data.selected) {
+        node.setData({ selected: false })
+      }
+    }
   })
 
   // === 连线工具动态显示（悬停时出现删除按钮，移开时消失）===
