@@ -45,19 +45,21 @@ export default {
   data() {
     return {
       isCollapsed: false,
-      timer: null
+      _onTranslate: null,
+      _onScale: null,
+      _onCellAdded: null,
+      _onCellRemoved: null,
+      _onPositionChange: null
     }
   },
 
   mounted() {
+    this.bindEvents()
     this.renderMinimap()
   },
 
   beforeDestroy() {
-    if (this.timer) {
-      clearTimeout(this.timer)
-      this.timer = null
-    }
+    this.unbindEvents()
   },
 
   methods: {
@@ -85,7 +87,6 @@ export default {
         ctx.font = '12px Arial'
         ctx.textAlign = 'center'
         ctx.fillText('暂无内容', this.width / 2, this.height / 2)
-        this.scheduleRender()
         return
       }
 
@@ -140,16 +141,14 @@ export default {
         ctx.lineWidth = 1
         ctx.strokeRect(x, y, w, h)
 
-        // 绘制节点文字（名称显示在节点内部居中）
+        // 绘制节点文字
         const label = data.label || ''
         if (label) {
           ctx.fillStyle = '#333'
-          // 根据缩略图中节点宽度自适应字体大小，最小 8px，最大 11px
           const adaptiveSize = Math.max(8, Math.min(11, w * 0.22))
           ctx.font = `bold ${adaptiveSize}px Arial, sans-serif`
           ctx.textAlign = 'center'
           ctx.textBaseline = 'middle'
-          // 文字截断，防止超出节点宽度
           const maxChars = Math.floor(w / (adaptiveSize * 0.6))
           const displayLabel = label.length > maxChars ? label.slice(0, maxChars - 1) + '…' : label
           ctx.fillText(displayLabel, x + w / 2, y + h / 2)
@@ -182,17 +181,99 @@ export default {
         }
       })
 
-      this.scheduleRender()
+      // 绘制可视框
+      this.drawViewportIndicator(ctx, minX, minY, scale, offsetX, offsetY)
     },
 
     /**
-     * 定时刷新（简化版）
+     * 绘制可视框（红色半透明矩形）
      */
-    scheduleRender() {
-      if (this.timer) clearTimeout(this.timer)
-      this.timer = setTimeout(() => {
-        this.renderMinimap()
-      }, 1500)
+    drawViewportIndicator(ctx, minX, minY, scale, offsetX, offsetY) {
+      try {
+        const container = this.graph.container
+        if (!container) return
+
+        const cw = container.clientWidth || this.graph.options.width || 800
+        const ch = container.clientHeight || this.graph.options.height || 600
+
+        const { tx, ty } = this.graph.translate()
+        const { sx, sy } = this.graph.scale()
+
+        // 视口在画布坐标系中的位置
+        const vx = -tx / sx
+        const vy = -ty / sy
+        const vw = cw / sx
+        const vh = ch / sy
+
+        // 映射到缩略图坐标
+        const mx = (vx - minX) * scale + offsetX
+        const my = (vy - minY) * scale + offsetY
+        const mw = vw * scale
+        const mh = vh * scale
+
+        // 限制在缩略图范围内
+        const x = Math.max(0, Math.min(mx, this.width))
+        const y = Math.max(0, Math.min(my, this.height))
+        const w = Math.max(2, Math.min(mw, this.width - x))
+        const h = Math.max(2, Math.min(mh, this.height - y))
+
+        // 半透明红色填充
+        ctx.fillStyle = 'rgba(255, 77, 79, 0.08)'
+        ctx.fillRect(x, y, w, h)
+
+        // 红色边框
+        ctx.strokeStyle = '#FF4D4F'
+        ctx.lineWidth = 1.5
+        ctx.strokeRect(x, y, w, h)
+      } catch (e) {
+        // 忽略绘制错误
+      }
+    },
+
+    /**
+     * 绑定画布事件，事件驱动刷新（替代定时器）
+     */
+    bindEvents() {
+      if (!this.graph) return
+
+      this._onTranslate = () => this.renderMinimap()
+      this._onScale = () => this.renderMinimap()
+      this._onCellAdded = () => this.renderMinimap()
+      this._onCellRemoved = () => this.renderMinimap()
+      this._onPositionChange = () => this.renderMinimap()
+
+      this.graph.on('translate', this._onTranslate)
+      this.graph.on('scale', this._onScale)
+      this.graph.on('cell:added', this._onCellAdded)
+      this.graph.on('cell:removed', this._onCellRemoved)
+      this.graph.on('cell:change:position', this._onPositionChange)
+    },
+
+    /**
+     * 解绑画布事件
+     */
+    unbindEvents() {
+      if (!this.graph) return
+      if (this._onTranslate) {
+        this.graph.off('translate', this._onTranslate)
+        this._onTranslate = null
+      }
+      if (this._onScale) {
+        this.graph.off('scale', this._onScale)
+        this._onScale = null
+      }
+      if (this._onCellAdded) {
+        this.graph.off('cell:added', this._onCellAdded)
+        this._onCellAdded = null
+      }
+      if (this._onCellRemoved) {
+        this.graph.off('cell:removed', this._onCellRemoved)
+        this._onCellRemoved = null
+      }
+      if (this._onPositionChange) {
+        this.graph.off('cell:change:position', this._onPositionChange)
+        this._onPositionChange = null
+      }
     },
 
     /**
