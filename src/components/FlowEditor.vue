@@ -39,6 +39,9 @@
         </el-button>
       </div>
       <div class="toolbar-right">
+        <el-button size="small" icon="el-icon-view" @click="handleViewData">
+          查看数据
+        </el-button>
         <el-button size="small" icon="el-icon-refresh" @click="handleReset">
           重置
         </el-button>
@@ -137,6 +140,18 @@
         <span>{{ item.label }}</span>
       </div>
     </div>
+
+    <!-- 查看数据 Dialog -->
+    <el-dialog title="流程图数据" :visible.sync="dataDialogVisible" width="720px" top="5vh">
+      <div style="max-height: 60vh; overflow: auto;">
+        <pre style="background: #f5f5f5; padding: 16px; border-radius: 4px; font-size: 12px; white-space: pre-wrap; word-break: break-all; margin: 0;">{{ jsonDataText }}</pre>
+      </div>
+      <span slot="footer">
+        <el-button size="small" @click="handleCopyJsonData">复制到剪贴板</el-button>
+        <el-button size="small" type="primary" @click="handleExportJsonData">导出文件</el-button>
+        <el-button size="small" @click="dataDialogVisible = false">关闭</el-button>
+      </span>
+    </el-dialog>
   </div>
 </template>
 
@@ -178,6 +193,9 @@ export default {
       editLabel: '',
       // 选中节点位置（data 属性，node:moveend 时更新，避免 computed 不响应）
       selectedNodePosText: '',
+      // 查看数据 Dialog
+      dataDialogVisible: false,
+      jsonDataText: '',
       // 剪贴板（支持多个节点，存储相对位置）
       clipboard: null,
       // 剪贴板中节点包围盒的左上角（用于粘贴定位）
@@ -416,6 +434,19 @@ export default {
         // 忽略在输入框中的按键
         const tag = e.target.tagName.toLowerCase()
         if (tag === 'input' || tag === 'textarea') return
+
+        // 忽略在弹窗(Dialog/MessageBox)中的按键，让系统默认行为生效（如复制文本）
+        if (e.target.closest('.el-dialog, .el-message-box')) return
+
+        // 只在画布容器内获得焦点时拦截快捷键，其他区域保留系统默认行为
+        const graphContainer = this.$refs.graphContainer
+        const activeEl = document.activeElement
+        const isGraphFocused = graphContainer && (
+          activeEl === graphContainer ||
+          graphContainer.contains(activeEl) ||
+          e.target.closest('.graph-container')
+        )
+        if (!isGraphFocused) return
 
         const isCtrl = e.ctrlKey || e.metaKey
 
@@ -934,6 +965,71 @@ export default {
 
     handleRun() {
       this.$message.info('运行功能开发中...')
+    },
+
+    /**
+     * 查看流程图数据结构
+     */
+    handleViewData() {
+      if (!this.graph) return
+      const data = this.graph.toJSON()
+      this.jsonDataText = JSON.stringify(data, null, 2)
+      this.dataDialogVisible = true
+    },
+
+    /**
+     * 复制 JSON 数据到剪贴板
+     */
+    handleCopyJsonData() {
+      if (!this.jsonDataText) return
+      // 安全降级方案：navigator.clipboard 在某些环境下不可用
+      try {
+        if (navigator.clipboard && navigator.clipboard.writeText) {
+          navigator.clipboard.writeText(this.jsonDataText).then(() => {
+            this.$message.success('已复制到剪贴板')
+          }).catch(() => {
+            this.copyByTextarea(this.jsonDataText)
+          })
+        } else {
+          this.copyByTextarea(this.jsonDataText)
+        }
+      } catch (err) {
+        this.copyByTextarea(this.jsonDataText)
+      }
+    },
+
+    /**
+     * 使用 textarea 降级复制
+     */
+    copyByTextarea(text) {
+      const textarea = document.createElement('textarea')
+      textarea.value = text
+      document.body.appendChild(textarea)
+      textarea.select()
+      try {
+        document.execCommand('copy')
+        this.$message.success('已复制到剪贴板')
+      } catch (err) {
+        this.$message.error('复制失败')
+      }
+      document.body.removeChild(textarea)
+    },
+
+    /**
+     * 导出 JSON 数据到文件
+     */
+    handleExportJsonData() {
+      if (!this.jsonDataText) return
+      const blob = new Blob([this.jsonDataText], { type: 'application/json' })
+      const url = URL.createObjectURL(blob)
+      const a = document.createElement('a')
+      a.href = url
+      a.download = `flow-${new Date().getTime()}.json`
+      document.body.appendChild(a)
+      a.click()
+      document.body.removeChild(a)
+      URL.revokeObjectURL(url)
+      this.$message.success('文件已导出')
     },
 
     /**
