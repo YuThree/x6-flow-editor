@@ -104,6 +104,69 @@
             <label>位置</label>
             <span>{{ selectedNodePosText }}</span>
           </div>
+
+          <!-- 自定义数据编辑区域 -->
+          <div class="property-section">
+            <div class="section-title">自定义数据</div>
+            <div v-if="customFields.length === 0" class="empty-tip">暂无自定义字段</div>
+            <draggable
+              v-model="customFields"
+              tag="div"
+              handle=".field-drag-handle"
+              @end="syncCustomFields"
+            >
+              <div v-for="(field, index) in customFields" :key="index" class="custom-field-card">
+                <div class="field-card-header">
+                  <span class="field-drag-handle" style="cursor:grab;margin-right:6px;color:#bbb">⠿</span>
+                  <span class="field-index">字段 {{ index + 1 }}</span>
+                  <el-button type="text" size="mini" icon="el-icon-delete" style="color:#F56C6C" @click="removeCustomField(index)">删除</el-button>
+                </div>
+                <div class="field-form-grid">
+                  <div class="field-form-item">
+                    <label>中文名</label>
+                    <el-input v-model="field.label" size="mini" placeholder="展示名称" @input="syncCustomFields" />
+                  </div>
+                  <div class="field-form-item">
+                    <label>字段码</label>
+                    <el-input v-model="field.key" size="mini" placeholder="数据标识" @input="syncCustomFields" />
+                  </div>
+                  <div class="field-form-item">
+                    <label>类型</label>
+                    <el-select v-model="field.type" size="mini" @change="onFieldTypeChange(index)">
+                      <el-option label="文本" value="text" />
+                      <el-option label="多行文本" value="textarea" />
+                      <el-option label="日期" value="date" />
+                      <el-option label="下拉选择" value="select" />
+                      <el-option label="单选" value="radio" />
+                      <el-option label="多选" value="checkbox" />
+                    </el-select>
+                  </div>
+                  <div v-if="['select','radio','checkbox'].includes(field.type)" class="field-options-section">
+                    <div class="options-header">
+                      <span>选项</span>
+                      <el-button size="mini" type="text" icon="el-icon-plus" @click="addFieldOption(index)">新增选项</el-button>
+                    </div>
+                    <draggable
+                      v-model="field.options"
+                      tag="div"
+                      handle=".option-drag-handle"
+                      :empty-insert-threshold="10"
+                    >
+                      <div v-for="(opt, oi) in (field.options || [])" :key="oi" class="option-row">
+                        <span class="option-drag-handle" style="cursor:grab;margin-right:4px;color:#bbb;font-size:12px">⠿</span>
+                        <el-input v-model="opt.label" size="mini" placeholder="选项名" style="width:42%" @input="syncCustomFields" />
+                        <el-input v-model="opt.value" size="mini" placeholder="选项值" style="width:42%" @input="syncCustomFields" />
+                        <el-button type="text" size="mini" icon="el-icon-close" style="color:#F56C6C" @click="removeFieldOption(index, oi)" />
+                      </div>
+                    </draggable>
+                  </div>
+                </div>
+              </div>
+            </draggable>
+            <div class="custom-data-toolbar" style="margin-top:8px">
+              <el-button size="mini" type="primary" plain icon="el-icon-plus" @click="addCustomField">新增字段</el-button>
+            </div>
+          </div>
         </div>
         <div v-else class="empty-tip">
           请选择一个节点
@@ -187,6 +250,52 @@
         <el-button size="small" type="primary" @click="applyEdgeStyle">确定</el-button>
       </span>
     </el-dialog>
+
+    <!-- 节点数据录入 Dialog -->
+    <el-dialog title="节点数据录入" :visible.sync="dataEntryDialogVisible" width="520px" :close-on-click-modal="false" @close="closeDataEntryDialog">
+      <div v-if="dataEntryFields.length === 0" class="empty-tip">请先在右侧「自定义数据」中配置字段</div>
+      <el-form v-else label-width="80px" size="small">
+        <el-form-item v-for="(field, index) in dataEntryFields" :key="index" :label="field.label || field.key">
+          <el-input
+            v-if="field.type === 'text'"
+            v-model="dataEntryForm[field.key]"
+            :placeholder="'请输入' + (field.label || field.key)"
+          />
+          <el-input
+            v-else-if="field.type === 'textarea'"
+            v-model="dataEntryForm[field.key]"
+            type="textarea"
+            :rows="3"
+            :placeholder="'请输入' + (field.label || field.key)"
+          />
+          <el-date-picker
+            v-else-if="field.type === 'date'"
+            v-model="dataEntryForm[field.key]"
+            type="date"
+            style="width:100%"
+            placeholder="选择日期"
+          />
+          <el-select
+            v-else-if="field.type === 'select'"
+            v-model="dataEntryForm[field.key]"
+            placeholder="请选择"
+            style="width:100%"
+          >
+            <el-option v-for="(opt, oi) in (field.options || [])" :key="oi" :label="opt.label" :value="opt.value" />
+          </el-select>
+          <el-radio-group v-else-if="field.type === 'radio'" v-model="dataEntryForm[field.key]">
+            <el-radio v-for="(opt, oi) in (field.options || [])" :key="oi" :label="opt.value">{{ opt.label }}</el-radio>
+          </el-radio-group>
+          <el-checkbox-group v-else-if="field.type === 'checkbox'" v-model="dataEntryForm[field.key]">
+            <el-checkbox v-for="(opt, oi) in (field.options || [])" :key="oi" :label="opt.value">{{ opt.label }}</el-checkbox>
+          </el-checkbox-group>
+        </el-form-item>
+      </el-form>
+      <span slot="footer">
+        <el-button size="small" @click="dataEntryDialogVisible = false">取消</el-button>
+        <el-button size="small" type="primary" @click="saveDataEntry">保存</el-button>
+      </span>
+    </el-dialog>
   </div>
 </template>
 
@@ -199,6 +308,7 @@ import {
   addEdge,
   getNodeData
 } from '../utils/graphHelper'
+import draggable from 'vuedraggable'
 import { sampleNodes, defaultDropdownMenus } from '../config/nodeConfig'
 import { sampleEdges } from '../config/edgeConfig'
 
@@ -207,7 +317,8 @@ export default {
 
   components: {
     ZoomControls,
-    MinimapPanel
+    MinimapPanel,
+    draggable
   },
 
   data() {
@@ -241,6 +352,8 @@ export default {
         lineWidth: 1,
         arrowType: 'classic'   // none | classic | block | diamond
       },
+      // 自定义数据字段（节点 data.customFields 的本地副本）
+      customFields: [],
       // 剪贴板（支持多个节点，存储相对位置）
       clipboard: null,
       // 剪贴板中节点包围盒的左上角（用于粘贴定位）
@@ -265,7 +378,12 @@ export default {
         { type: 'process', label: '处理节点', icon: '⚙' },
         { type: 'decision', label: '判断节点', icon: '◆' },
         { type: 'end', label: '结束节点', icon: '⏹' }
-      ]
+      ],
+      // 节点数据录入 Dialog
+      dataEntryDialogVisible: false,
+      dataEntryNodeId: '',
+      dataEntryFields: [],
+      dataEntryForm: {}
     }
   },
 
@@ -401,6 +519,8 @@ export default {
         this.selectedNodeId = node.id
         this.editLabel = getNodeData(node).label || ''
         this.updateSelectedNodePos(node)
+        // 加载自定义数据字段
+        this.loadCustomFields(node)
         this.closeNodeMenu()
       })
 
@@ -572,18 +692,7 @@ export default {
 
       switch (action) {
         case 'edit':
-          if (this.graph) {
-            const node = this.graph.getCellById(nodeData.id)
-            if (node) {
-              this.selectedNodeId = node.id
-              this.editLabel = getNodeData(node).label || ''
-              // 聚焦输入框，让用户直接编辑
-              this.$nextTick(() => {
-                const input = this.$refs.labelInput
-                if (input && input.focus) input.focus()
-              })
-            }
-          }
+          this.openDataEntryDialog(nodeData.id)
           break
         case 'delete':
           this.graph.removeNode(nodeData.id)
@@ -1092,9 +1201,177 @@ export default {
       this.$message.info('运行功能开发中...')
     },
 
+    // ===================== 自定义数据操作 =====================
+
     /**
-     * 查看流程图数据结构
+     * 从选中节点加载自定义数据字段
      */
+    loadCustomFields(node) {
+      if (!node || !node.isNode()) {
+        this.customFields = []
+        return
+      }
+      const data = getNodeData(node)
+      const fields = data.customFields || []
+      // 深拷贝，避免直接引用同一对象
+      this.customFields = JSON.parse(JSON.stringify(fields))
+      // 确保 checkbox 类型字段的 value 为数组
+      this.customFields.forEach(f => {
+        if (f.type === 'checkbox' && !Array.isArray(f.value)) {
+          f.value = []
+        }
+        // 确保 options 存在
+        if (!f.options) {
+          f.options = []
+        }
+      })
+    },
+
+    /**
+     * 新增自定义字段
+     */
+    addCustomField() {
+      this.customFields.push({
+        label: '',
+        key: '',
+        value: '',
+        type: 'text',
+        options: []
+      })
+      this.syncCustomFields()
+    },
+
+    /**
+     * 删除自定义字段
+     */
+    removeCustomField(index) {
+      this.customFields.splice(index, 1)
+      this.syncCustomFields()
+    },
+
+    /**
+     * 字段类型变更时的处理
+     */
+    onFieldTypeChange(index) {
+      const field = this.customFields[index]
+      if (!field) return
+      // 切换为 checkbox 时，value 初始化为数组
+      if (field.type === 'checkbox') {
+        field.value = []
+      } else if (['select', 'radio'].includes(field.type)) {
+        field.value = ''
+        if (!field.options) {
+          field.options = []
+        }
+      } else {
+        field.value = ''
+        // 切换为非 select/radio/checkbox 时，清空 options
+        field.options = []
+      }
+      this.syncCustomFields()
+    },
+
+    /**
+     * 将 customFields 同步到节点 data
+     */
+    syncCustomFields() {
+      const node = this.getSelectedNode()
+      if (!node) return
+      // 深拷贝，避免 Vue 响应式代理污染
+      const fields = JSON.parse(JSON.stringify(this.customFields))
+      node.setData({ customFields: fields })
+    },
+
+    /**
+     * 为字段新增选项（select/radio/checkbox 类型）
+     */
+    addFieldOption(fieldIndex) {
+      const field = this.customFields[fieldIndex]
+      if (!field) return
+      if (!field.options) {
+        this.$set(field, 'options', [])
+      }
+      field.options.push({ label: '', value: '' })
+      this.syncCustomFields()
+    },
+
+    /**
+     * 删除字段的选项
+     */
+    removeFieldOption(fieldIndex, optIndex) {
+      const field = this.customFields[fieldIndex]
+      if (!field || !field.options) return
+      field.options.splice(optIndex, 1)
+      this.syncCustomFields()
+    },
+
+    // ===================== 节点数据录入弹框 =====================
+
+    /**
+     * 打开节点数据录入弹框
+     * 根据 node.data.customFields 配置动态渲染输入项
+     */
+    openDataEntryDialog(nodeId) {
+      const node = this.graph ? this.graph.getCellById(nodeId) : null
+      if (!node || !node.isNode()) return
+
+      this.dataEntryNodeId = nodeId
+      const data = getNodeData(node)
+      const fields = data.customFields || []
+
+      // 过滤掉没有配置 key 的字段
+      this.dataEntryFields = fields.filter(f => f.key && f.key.trim())
+
+      // 初始化表单数据：从 node.data.customData 中读取已录入的值
+      const customData = data.customData || {}
+      const form = {}
+      this.dataEntryFields.forEach(field => {
+        if (field.type === 'checkbox') {
+          form[field.key] = customData[field.key] || []
+        } else {
+          form[field.key] = customData[field.key] || ''
+        }
+      })
+      this.dataEntryForm = form
+      this.dataEntryDialogVisible = true
+    },
+
+    /**
+     * 保存数据录入结果到节点 data.customData
+     */
+    saveDataEntry() {
+      if (!this.dataEntryNodeId || !this.graph) return
+      const node = this.graph.getCellById(this.dataEntryNodeId)
+      if (!node || !node.isNode()) return
+
+      // 构建 customData 对象（只保存有值的字段）
+      const customData = {}
+      this.dataEntryFields.forEach(field => {
+        const key = field.key
+        if (key && this.dataEntryForm.hasOwnProperty(key)) {
+          customData[key] = this.dataEntryForm[key]
+        }
+      })
+
+      node.setData({ customData })
+      this.$message.success('数据已保存')
+      this.dataEntryDialogVisible = false
+      this.dataEntryNodeId = ''
+      this.dataEntryFields = []
+      this.dataEntryForm = {}
+    },
+
+    /**
+     * 关闭数据录入弹框，重置状态
+     */
+    closeDataEntryDialog() {
+      this.dataEntryDialogVisible = false
+      this.dataEntryNodeId = ''
+      this.dataEntryFields = []
+      this.dataEntryForm = {}
+    },
+
+    // ===================== 查看数据 =====================
     handleViewData() {
       if (!this.graph) return
       const data = this.graph.toJSON()
@@ -1499,5 +1776,150 @@ export default {
   font-size: 14px;
   width: 16px;
   text-align: center;
+}
+/* ==================== 自定义数据区域 ==================== */
+.property-section {
+  margin-top: 12px;
+  border-top: 1px solid #EBEEF5;
+  padding-top: 12px;
+}
+
+.section-title {
+  font-size: 13px;
+  font-weight: 600;
+  color: #303133;
+  margin-bottom: 8px;
+  padding: 0 4px;
+}
+
+.custom-data-toolbar {
+  padding: 0 4px;
+  margin-bottom: 8px;
+}
+
+.custom-field-card {
+  background: #FAFAFA;
+  border: 1px solid #EBEEF5;
+  border-radius: 4px;
+  padding: 10px;
+  margin-bottom: 8px;
+}
+
+.field-card-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  margin-bottom: 8px;
+}
+
+.field-index {
+  font-size: 12px;
+  color: #909399;
+}
+
+.field-form-grid {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.field-form-item {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.field-form-item > label {
+  font-size: 12px;
+  color: #606266;
+  min-width: 50px;
+  text-align: right;
+  flex-shrink: 0;
+}
+
+.field-form-item .el-input,
+.field-form-item .el-select,
+.field-form-item .el-date-editor {
+  flex: 1;
+  min-width: 0;
+}
+
+.field-form-item .el-radio-group,
+.field-form-item .el-checkbox-group {
+  flex: 1;
+  line-height: 28px;
+}
+
+.field-value-item {
+  /* 值输入区域 */
+}
+
+.field-options-section {
+  margin-top: 8px;
+  padding-top: 8px;
+  border-top: 1px dashed #DCDFE6;
+}
+
+.options-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  margin-bottom: 6px;
+  font-size: 12px;
+  color: #909399;
+}
+
+.option-row {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  margin-bottom: 4px;
+}
+
+.option-row .el-input {
+  flex: 1;
+}
+
+/* 字段拖拽手柄 */
+.field-drag-handle {
+  cursor: grab;
+  display: inline-flex;
+  align-items: center;
+  font-size: 14px;
+  color: #bbb;
+  user-select: none;
+  flex-shrink: 0;
+}
+.field-drag-handle:active {
+  cursor: grabbing;
+  color: #409EFF;
+}
+
+/* 选项拖拽手柄 */
+.option-drag-handle {
+  cursor: grab;
+  display: inline-flex;
+  align-items: center;
+  font-size: 12px;
+  color: #bbb;
+  user-select: none;
+  flex-shrink: 0;
+  margin-right: 2px;
+}
+.option-drag-handle:active {
+  cursor: grabbing;
+  color: #409EFF;
+}
+
+/* 拖拽中的字段卡片样式 */
+.custom-field-card.sortable-ghost {
+  opacity: 0.4;
+  background: #E6F7FF;
+}
+
+/* 选项拖拽中的样式 */
+.option-row.sortable-ghost {
+  opacity: 0.4;
+  background: #f0f0f0;
 }
 </style>
