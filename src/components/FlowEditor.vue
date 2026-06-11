@@ -371,6 +371,8 @@ export default {
       customFields: [],
       // 剪贴板（支持多个节点，存储相对位置）
       clipboard: null,
+      // 剪贴板中的连线（框选复制时存储节点间连线）
+      clipboardEdges: [],
       // 剪贴板中节点包围盒的左上角（用于粘贴定位）
       clipboardBaseX: 0,
       clipboardBaseY: 0,
@@ -878,6 +880,7 @@ export default {
 
     /**
      * 复制选中节点（支持多选）
+     * 同时收集选中节点之间的连线，供粘贴时重建
      */
     handleCopy() {
       if (!this.graph) return
@@ -900,16 +903,37 @@ export default {
       this.clipboardBaseX = minX
       this.clipboardBaseY = minY
 
-      // 构建剪贴板数据（存储相对位置）
+      // 构建选中节点 ID 集合，用于过滤连线
+      const selectedIds = new Set(selected.map(n => n.id))
+
+      // 构建剪贴板数据（存储相对位置 + oldId）
       this.clipboard = selected.map(node => {
         const pos = node.getPosition()
         const size = node.getSize()
         return {
+          oldId: node.id,
           data: { ...getNodeData(node) },
           width: size.width,
           height: size.height,
           relX: pos.x - minX,
           relY: pos.y - minY
+        }
+      })
+
+      // 收集选中节点之间的连线
+      // 使用 toJSON() 保存完整序列化数据，粘贴时完全还原
+      this.clipboardEdges = []
+      const allEdges = this.graph.getEdges()
+      allEdges.forEach(edge => {
+        const src = edge.getSource()
+        const tgt = edge.getTarget()
+        const sourceId = typeof src === 'object' && src.cell ? src.cell : src
+        const targetId = typeof tgt === 'object' && tgt.cell ? tgt.cell : tgt
+        if (selectedIds.has(sourceId) && selectedIds.has(targetId)) {
+          // 保存完整 edge JSON，粘贴时完全还原（含 vertices/router/connector 等所有属性）
+          this.clipboardEdges.push({
+            edgeData: edge.toJSON()
+          })
         }
       })
 
@@ -920,6 +944,7 @@ export default {
 
     /**
      * 粘贴节点（支持多选粘贴）
+     * 同时重建剪贴板中存储的节点间连线
      */
     handlePaste() {
       if (!this.graph || !this.clipboard || this.clipboard.length === 0) {
@@ -927,17 +952,46 @@ export default {
         return
       }
 
-      // 每次粘贴递增偏移量，避免新节点完全盖住旧节点
-      this.pasteCount += 1
-      const offset = this.pasteCount * 60
+      let baseX, baseY
 
-      // 以复制时的包围盒左上角为基准，加上累计偏移
-      const baseX = this.clipboardBaseX + offset
-      const baseY = this.clipboardBaseY + offset
+      if (this.clipboard.length === 1) {
+        // 单节点粘贴：用原偏移模式（在原位置附近偏移，方便对照编辑）
+        this.pasteCount += 1
+        const offset = this.pasteCount * 60
+        baseX = this.clipboardBaseX + offset
+        baseY = this.clipboardBaseY + offset
+      } else {
+        // 多节点粘贴：放到现有图形右侧空白区，避免连线交叉混乱
+        const allNodes = this.graph.getNodes()
+        if (allNodes.length > 0) {
+          let maxX = -Infinity
+          let minY = Infinity
+          allNodes.forEach(n => {
+            const pos = n.getPosition()
+            const size = n.getSize()
+            maxX = Math.max(maxX, pos.x + size.width)
+            minY = Math.min(minY, pos.y)
+          })
+          // 每次多节点粘贴递增偏移，避免同位置重复粘贴
+          this.pasteCount += 1
+          const extraOffset = (this.pasteCount - 1) * 60
+          baseX = maxX + 120 + extraOffset
+          baseY = minY + extraOffset
+        } else {
+          this.pasteCount += 1
+          baseX = 100 + (this.pasteCount - 1) * 60
+          baseY = 100 + (this.pasteCount - 1) * 60
+        }
+      }
 
       const newIds = []
+      const idMapping = {} // oldId -> newId
+
       this.clipboard.forEach((item, index) => {
-        const newId = `node-${Date.now()}-${index}`
+        const newId = `node-${Date.now()}-${index}-${Math.random().toString(36).slice(2, 6)}`
+        if (item.oldId) {
+          idMapping[item.oldId] = newId
+        }
         addNode(this.graph, {
           id: newId,
           x: baseX + item.relX,
@@ -961,6 +1015,40 @@ export default {
         if (cell) this.graph.select(cell)
       })
 
+      // 重建连线：用 toJSON() 完整还原，只替换 source/target ID
+      if (this.clipboardEdges && this.clipboardEdges.length > 0) {
+        this.clipboardEdges.forEach(edgeInfo => {
+          if (!edgeInfo.edgeData) return
+          const edgeData = JSON.parse(JSON.stringify(edgeInfo.edgeData))
+
+          // 替换 source（保留 port 信息）
+          if (edgeData.source) {
+            if (typeof edgeData.source === 'object' && edgeData.source.cell) {
+              const newCell = idMapping[edgeData.source.cell]
+              if (newCell) edgeData.source.cell = newCell
+            } else if (idMapping[edgeData.source]) {
+              edgeData.source = idMapping[edgeData.source]
+            }
+          }
+
+          // 替换 target（保留 port 信息）
+          if (edgeData.target) {
+            if (typeof edgeData.target === 'object' && edgeData.target.cell) {
+              const newCell = idMapping[edgeData.target.cell]
+              if (newCell) edgeData.target.cell = newCell
+            } else if (idMapping[edgeData.target]) {
+              edgeData.target = idMapping[edgeData.target]
+            }
+          }
+
+          // 生成新 ID 避免冲突
+          edgeData.id = `edge-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`
+
+          // 用 graph.addEdge 完整还原，所有属性（vertices/router/connector）完全保留
+          this.graph.addEdge(edgeData)
+        })
+      }
+
       this.updateCounts()
       this.$message.success(`已粘贴 ${this.clipboard.length} 个节点`)
     },
@@ -973,7 +1061,10 @@ export default {
       const node = this.graph.getCellById(nodeData.id)
       if (!node) return
 
+      // 单节点复制时清空剪贴板连线，避免粘贴时带入旧连线
+      this.clipboardEdges = []
       this.clipboard = [{
+        oldId: node.id,
         data: { ...getNodeData(node) },
         width: node.getSize().width,
         height: node.getSize().height,
