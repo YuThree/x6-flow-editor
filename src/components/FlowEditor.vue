@@ -39,8 +39,9 @@
         </el-button>
       </div>
       <div class="toolbar-right">
-        <el-button size="small" icon="el-icon-view" @click="handleViewData">
-          查看数据
+        <el-button size="small" icon="el-icon-upload2" @click="handleViewData">
+          导入导出
+          <span style="font-size:11px;color:#999;margin-left:2px">JSON</span>
         </el-button>
         <el-button size="small" icon="el-icon-refresh" @click="handleReset">
           重置
@@ -78,7 +79,7 @@
           <ZoomControls v-if="graph" :graph="graph" />
         </div>
         <!-- 缩略图 - 画布右下角 -->
-        <MinimapPanel v-if="graph" :graph="graph" />
+        <MinimapPanel ref="minimapPanel" v-if="graph" :graph="graph" />
       </div>
 
       <!-- 右面板拖拽手柄 -->
@@ -204,13 +205,27 @@
       </div>
     </div>
 
-    <!-- 查看数据 Dialog -->
-    <el-dialog title="流程图数据" :visible.sync="dataDialogVisible" width="720px" top="5vh">
-      <div style="max-height: 60vh; overflow: auto;">
-        <pre style="background: #f5f5f5; padding: 16px; border-radius: 4px; font-size: 12px; white-space: pre-wrap; word-break: break-all; margin: 0;">{{ jsonDataText }}</pre>
+    <!-- 查看/导入/导出数据 Dialog -->
+    <el-dialog title="流程图数据" :visible.sync="dataDialogVisible" width="760px" top="5vh" @close="onDataDialogClose">
+      <div style="margin-bottom:8px;display:flex;gap:8px;">
+        <el-button size="small" icon="el-icon-upload2" @click="triggerImportJson">导入 JSON 文件</el-button>
       </div>
+      <el-input
+        type="textarea"
+        v-model="jsonDataText"
+        :rows="22"
+        placeholder='请将 JSON 数据粘贴到此处，或点击「导入 JSON 文件」上传'
+        style="font-family: monospace; font-size: 12px;"
+      />
+      <input
+        ref="jsonFileInput"
+        type="file"
+        accept=".json,application/json"
+        style="display:none"
+        @change="handleJsonFileImport"
+      />
       <span slot="footer">
-        <el-button size="small" @click="handleCopyJsonData">复制到剪贴板</el-button>
+        <el-button size="small" type="success" icon="el-icon-check" @click="applyJsonData">应用并重绘</el-button>
         <el-button size="small" type="primary" @click="handleExportJsonData">导出文件</el-button>
         <el-button size="small" @click="dataDialogVisible = false">关闭</el-button>
       </span>
@@ -1432,6 +1447,71 @@ export default {
       document.body.removeChild(a)
       URL.revokeObjectURL(url)
       this.$message.success('文件已导出')
+    },
+
+    /**
+     * 触发 JSON 文件选择
+     */
+    triggerImportJson() {
+      if (this.$refs.jsonFileInput) {
+        this.$refs.jsonFileInput.value = ''
+        this.$refs.jsonFileInput.click()
+      }
+    },
+
+    /**
+     * 处理 JSON 文件导入（读取文件内容填入 jsonDataText）
+     */
+    handleJsonFileImport(event) {
+      const file = event.target.files[0]
+      if (!file) return
+      if (!file.name.endsWith('.json') && file.type !== 'application/json') {
+        this.$message.warning('请选择 JSON 格式文件')
+        return
+      }
+      const reader = new FileReader()
+      reader.onload = (e) => {
+        try {
+          const text = e.target.result
+          JSON.parse(text) // 验证是否为合法 JSON
+          this.jsonDataText = text
+          this.$message.success('文件已加载，可编辑后点击「应用并重绘」')
+        } catch (err) {
+          this.$message.error('JSON 格式错误：' + err.message)
+        }
+      }
+      reader.readAsText(file)
+    },
+
+    /**
+     * 将文本框中的 JSON 数据应用到画布（重绘图形）
+     */
+    applyJsonData() {
+      if (!this.jsonDataText || !this.graph) return
+      try {
+        const data = JSON.parse(this.jsonDataText)
+        this.graph.clearCells()
+        this.graph.fromJSON(data)
+        this.$message.success('流程图已重绘')
+        // 强制缩略图刷新（fromJSON 后事件可能未触发）
+        this.$nextTick(() => {
+          if (this.$refs.minimapPanel && this.$refs.minimapPanel.renderMinimap) {
+            this.$refs.minimapPanel.renderMinimap()
+          }
+        })
+        this.dataDialogVisible = false
+      } catch (err) {
+        this.$message.error('JSON 解析失败：' + err.message)
+      }
+    },
+
+    /**
+     * 数据对话框关闭时重置状态
+     */
+    onDataDialogClose() {
+      if (this.graph) {
+        this.jsonDataText = JSON.stringify(this.graph.toJSON(), null, 2)
+      }
     },
 
     /**
