@@ -152,6 +152,41 @@
         <el-button size="small" @click="dataDialogVisible = false">关闭</el-button>
       </span>
     </el-dialog>
+
+    <!-- 连线样式编辑 Dialog -->
+    <el-dialog title="编辑连线样式" :visible.sync="edgeStyleDialogVisible" width="480px" :close-on-click-modal="false" @close="editingEdgeId = ''">
+      <el-form label-width="80px" size="small">
+        <el-form-item label="标签文字">
+          <el-input v-model="edgeForm.label" placeholder="请输入连线标签" />
+        </el-form-item>
+        <el-form-item label="线条颜色">
+          <el-color-picker v-model="edgeForm.color" show-alpha :active-change="false" />
+        </el-form-item>
+        <el-form-item label="线条样式">
+          <el-radio-group v-model="edgeForm.lineType">
+            <el-radio label="solid">实线</el-radio>
+            <el-radio label="dashed">虚线</el-radio>
+            <el-radio label="dotted">点线</el-radio>
+          </el-radio-group>
+        </el-form-item>
+        <el-form-item label="线条粗细">
+          <el-input-number v-model="edgeForm.lineWidth" :min="1" :max="10" :step="0.5" />
+          <span style="margin-left: 8px; color: #999;">px</span>
+        </el-form-item>
+        <el-form-item label="箭头类型">
+          <el-radio-group v-model="edgeForm.arrowType">
+            <el-radio label="none">无</el-radio>
+            <el-radio label="classic">经典</el-radio>
+            <el-radio label="block">方块</el-radio>
+            <el-radio label="diamond">菱形</el-radio>
+          </el-radio-group>
+        </el-form-item>
+      </el-form>
+      <span slot="footer">
+        <el-button size="small" @click="edgeStyleDialogVisible = false">取消</el-button>
+        <el-button size="small" type="primary" @click="applyEdgeStyle">确定</el-button>
+      </span>
+    </el-dialog>
   </div>
 </template>
 
@@ -196,6 +231,16 @@ export default {
       // 查看数据 Dialog
       dataDialogVisible: false,
       jsonDataText: '',
+      // 连线样式编辑 Dialog
+      edgeStyleDialogVisible: false,
+      editingEdgeId: '',
+      edgeForm: {
+        label: '',
+        color: '#A2B1C3',
+        lineType: 'solid',    // solid | dashed | dotted
+        lineWidth: 1,
+        arrowType: 'classic'   // none | classic | block | diamond
+      },
       // 剪贴板（支持多个节点，存储相对位置）
       clipboard: null,
       // 剪贴板中节点包围盒的左上角（用于粘贴定位）
@@ -418,9 +463,9 @@ export default {
         })
       })
 
-      // 连线单击编辑标签（改为单击，原 dblclick）
+      // 连线单击，打开样式编辑弹窗
       this.graph.on('edge:click', ({ edge }) => {
-        this.handleEdgeLabelEdit(edge)
+        this.openEdgeStyleDialog(edge)
       })
     },
 
@@ -816,27 +861,107 @@ export default {
     },
 
     /**
-     * 处理连线标签编辑
+     * 打开连线样式编辑弹窗
      */
-    handleEdgeLabelEdit(edge) {
-      this.$prompt('请输入标签文字', '编辑连线标签', {
-        confirmButtonText: '确定',
-        cancelButtonText: '取消',
-        inputValue: edge.getLabels()[0]?.attrs?.text?.text || ''
-      }).then(({ value }) => {
-        // X6 3.x: setLabels 接受 labels 数组或字符串数组
-        edge.setLabels(value ? [{
+    openEdgeStyleDialog(edge) {
+      this.editingEdgeId = edge.id
+
+      // 读取当前样式
+      const attrs = edge.getAttrs() || {}
+      const lineAttrs = attrs.line || {}
+
+      // 标签
+      const labels = edge.getLabels() || []
+      this.edgeForm.label = (labels[0] && labels[0].attrs && labels[0].attrs.text && labels[0].attrs.text.text) || ''
+
+      // 颜色
+      this.edgeForm.color = lineAttrs.stroke || '#A2B1C3'
+
+      // 粗细
+      this.edgeForm.lineWidth = lineAttrs.strokeWidth || 1
+
+      // 线型
+      const dash = lineAttrs.strokeDasharray
+      if (dash) {
+        if (typeof dash === 'string') {
+          if (dash.includes('2') || dash.startsWith('2')) {
+            this.edgeForm.lineType = 'dotted'
+          } else {
+            this.edgeForm.lineType = 'dashed'
+          }
+        } else {
+          this.edgeForm.lineType = 'dashed'
+        }
+      } else {
+        this.edgeForm.lineType = 'solid'
+      }
+
+      // 箭头类型
+      const marker = lineAttrs.targetMarker
+      if (marker) {
+        if (typeof marker === 'object' && marker.name) {
+          this.edgeForm.arrowType = marker.name
+        } else {
+          this.edgeForm.arrowType = 'classic'
+        }
+      } else {
+        this.edgeForm.arrowType = 'none'
+      }
+
+      this.edgeStyleDialogVisible = true
+    },
+
+    /**
+     * 应用连线样式
+     */
+    applyEdgeStyle() {
+      if (!this.editingEdgeId || !this.graph) return
+      const edge = this.graph.getCellById(this.editingEdgeId)
+      if (!edge || !edge.isEdge()) return
+
+      // 线型 → strokeDasharray
+      let dashArray = null
+      if (this.edgeForm.lineType === 'dashed') {
+        dashArray = '8,4'
+      } else if (this.edgeForm.lineType === 'dotted') {
+        dashArray = '2,4'
+      }
+
+      // 逐个设置 line 属性，避免 setAttrs 覆盖其他属性
+      edge.attr('line/stroke', this.edgeForm.color)
+      edge.attr('line/strokeWidth', this.edgeForm.lineWidth)
+      edge.attr('line/strokeDasharray', dashArray)
+
+      // 箭头类型
+      if (this.edgeForm.arrowType === 'none') {
+        edge.attr('line/targetMarker', null)
+      } else {
+        edge.attr('line/targetMarker', {
+          name: this.edgeForm.arrowType,
+          width: 10,
+          height: 8
+        })
+      }
+
+      // 设置标签
+      if (this.edgeForm.label) {
+        edge.setLabels([{
           attrs: {
             text: {
-              text: value,
+              text: this.edgeForm.label,
               fill: '#333',
               fontSize: 12,
               fontWeight: 400
             }
           }
-        }] : [])
-        this.$message.success('标签已更新')
-      }).catch(() => {})
+        }])
+      } else {
+        edge.setLabels([])
+      }
+
+      this.$message.success('连线样式已更新')
+      this.edgeStyleDialogVisible = false
+      this.editingEdgeId = ''
     },
 
     // ===================== 拖拽 =====================
