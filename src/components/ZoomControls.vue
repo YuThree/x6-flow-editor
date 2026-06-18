@@ -34,21 +34,21 @@
     <!-- 分隔线 -->
     <div class="zoom-divider"></div>
 
-    <!-- 适应画布 -->
-    <el-tooltip content="适应画布" placement="top">
+    <!-- 自适应（委托父组件处理） -->
+    <el-tooltip content="自适应" placement="top">
       <el-button
         size="mini"
         icon="el-icon-full-screen"
-        @click="handleFitToContent"
+        @click="$emit('fitToContent')"
       />
     </el-tooltip>
 
-    <!-- 实际大小 -->
-    <el-tooltip content="实际大小" placement="top">
+    <!-- 回到中心（委托父组件处理） -->
+    <el-tooltip content="回到中心" placement="top">
       <el-button
         size="mini"
-        icon="el-icon-crop"
-        @click="handleActualSize"
+        icon="el-icon-rank"
+        @click="$emit('centerCanvas')"
       />
     </el-tooltip>
   </div>
@@ -60,12 +60,7 @@ export default {
 
   props: {
     // X6 Graph 实例
-    graph: {
-      required: true,
-      validator(val) {
-        return val && typeof val.zoom === 'function'
-      }
-    },
+    graph: null,
     // 最小缩放比例
     minZoom: {
       type: Number,
@@ -81,7 +76,24 @@ export default {
   data() {
     return {
       currentZoom: 100,
-      zoomDisplay: '100'
+      zoomDisplay: '100',
+      _onScale: null  // 保存 scale 事件回调引用，用于 watch 时解绑
+    }
+  },
+
+  watch: {
+    graph(newVal, oldVal) {
+      if (oldVal && this._onScale) {
+        oldVal.off('scale', this._onScale)
+      }
+      if (newVal) {
+        this.updateZoomDisplay()
+        this._onScale = ({ sx }) => {
+          this.currentZoom = Math.round(sx * 100)
+          this.zoomDisplay = String(this.currentZoom)
+        }
+        newVal.on('scale', this._onScale)
+      }
     }
   },
 
@@ -89,10 +101,11 @@ export default {
     this.updateZoomDisplay()
     if (this.graph) {
       // X6 3.x: scale 事件参数为 { sx, sy }
-      this.graph.on('scale', ({ sx }) => {
+      this._onScale = ({ sx }) => {
         this.currentZoom = Math.round(sx * 100)
         this.zoomDisplay = String(this.currentZoom)
-      })
+      }
+      this.graph.on('scale', this._onScale)
     }
   },
 
@@ -145,27 +158,6 @@ export default {
       }
 
       this.graph.zoomTo(value / 100)
-      this.updateZoomDisplay()
-    },
-
-    /**
-     * 适应画布
-     */
-    handleFitToContent() {
-      if (!this.graph) return
-      this.graph.scaleContentToFit({
-        padding: 30,
-        maxScale: 1.5
-      })
-      this.updateZoomDisplay()
-    },
-
-    /**
-     * 实际大小
-     */
-    handleActualSize() {
-      if (!this.graph) return
-      this.graph.zoomTo(1)
       this.updateZoomDisplay()
     }
   }

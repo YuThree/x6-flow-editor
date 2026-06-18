@@ -254,16 +254,19 @@ export function createGraph(container) {
   }
 
   graph.on('node:mouseenter', ({ node }) => {
+    if (graph.isViewMode) return
     togglePortsVisibility(node, true)
   })
 
   graph.on('node:mouseleave', ({ node }) => {
+    if (graph.isViewMode) return
     if (!node) return
     if (isNodeSelected(node)) return
     togglePortsVisibility(node, false)
   })
 
   graph.on('node:selected', ({ node }) => {
+    if (graph.isViewMode) return
     togglePortsVisibility(node, true)
     // 设置选中状态，AgentNode.vue 通过 change:data 事件响应样式变化
     if (node.getData) {
@@ -275,6 +278,7 @@ export function createGraph(container) {
   })
 
   graph.on('node:unselected', ({ node }) => {
+    if (graph.isViewMode) return
     togglePortsVisibility(node, false)
     // 清除选中状态
     if (node.getData) {
@@ -321,20 +325,24 @@ export function createGraph(container) {
   }
 
   graph.on('edge:mouseenter', ({ edge }) => {
+    if (graph.isViewMode) return
     addEdgeTools(edge)
   })
 
   graph.on('edge:mouseleave', ({ edge }) => {
+    if (graph.isViewMode) return
     const selection = getSelectionPlugin()
     if (selection && selection.isSelected(edge)) return
     removeEdgeTools(edge)
   })
 
   graph.on('edge:selected', ({ edge }) => {
+    if (graph.isViewMode) return
     addEdgeTools(edge)
   })
 
   graph.on('edge:unselected', ({ edge }) => {
+    if (graph.isViewMode) return
     removeEdgeTools(edge)
   })
 

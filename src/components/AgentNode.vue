@@ -121,10 +121,16 @@ export default {
     openMenu() {
       if (!this.rawGraph) return
       const rect = this.$el.getBoundingClientRect()
+      const isViewMode = this.rawGraph.isViewMode
+      let menus = this.localMenus
+      if (isViewMode) {
+        // 查看模式下只显示 showInViewMode 为 true 的菜单项（即"查看数据"）
+        menus = menus.filter(item => item.showInViewMode)
+      }
       this.rawGraph.trigger('node:menu:open', {
         x: rect.right + 4,
         y: rect.top + 4,
-        menus: this.localMenus,
+        menus: menus,
         nodeData: {
           id: this.localNodeId,
           label: this.localLabel,

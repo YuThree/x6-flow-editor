@@ -7,6 +7,7 @@
       </div>
       <div class="toolbar-center">
         <el-button
+          v-if="!viewMode"
           size="small"
           :type="rubberBandActive ? 'primary' : 'default'"
           icon="el-icon-thumb"
@@ -22,6 +23,7 @@
         </el-button>
         <el-divider direction="vertical" />
         <el-button
+          v-if="!viewMode"
           size="small"
           :disabled="!canUndo"
           icon="el-icon-back"
@@ -30,6 +32,7 @@
           撤销
         </el-button>
         <el-button
+          v-if="!viewMode"
           size="small"
           :disabled="!canRedo"
           icon="el-icon-right"
@@ -43,11 +46,21 @@
           导入导出
           <span style="font-size:11px;color:#999;margin-left:2px">JSON</span>
         </el-button>
-        <el-button size="small" icon="el-icon-refresh" @click="handleReset">
+        <el-button
+          v-if="!viewMode"
+          size="small"
+          icon="el-icon-refresh"
+          @click="handleReset"
+        >
           重置
         </el-button>
-        <el-button size="small" type="primary" icon="el-icon-video-play" @click="handleRun">
-          运行
+        <el-button
+          size="small"
+          :type="viewMode ? 'warning' : 'success'"
+          :icon="viewMode ? 'el-icon-edit' : 'el-icon-view'"
+          @click="toggleViewMode"
+        >
+          {{ viewMode ? '编辑' : '查看' }}
         </el-button>
       </div>
     </div>
@@ -55,7 +68,7 @@
     <!-- 主内容区域 -->
     <div class="editor-content">
       <!-- 左侧节点面板 -->
-      <div class="node-panel" :style="{ width: nodePanelWidth + 'px' }">
+      <div v-show="!viewMode" class="node-panel" :style="{ width: nodePanelWidth + 'px' }">
         <div class="panel-title">节点类型</div>
         <div
           v-for="(nodeType, index) in nodeTypes"
@@ -70,23 +83,25 @@
       </div>
 
       <!-- 左面板拖拽手柄 -->
-      <div class="resize-handle left-handle" @mousedown="startResize('left', $event)" />
+      <div v-show="!viewMode" class="resize-handle left-handle" @mousedown="startResize('left', $event)" />
 
-      <!-- 画布容器 -->
-      <div ref="graphContainer" class="graph-container" @dragover.prevent="handleDragOver" @drop="handleDrop">
+      <!-- 画布容器（用 wrapper 包裹以便绝对定位 overlay） -->
+      <div class="canvas-wrapper">
+        <div ref="graphContainer" class="graph-container" @dragover.prevent="handleDragOver" @drop="handleDrop">
+        </div>
         <!-- 缩放控件 - 画布左下角 -->
-        <div class="zoom-controls-wrapper">
-          <ZoomControls v-if="graph" :graph="graph" />
+        <div v-if="graph" class="zoom-controls-floating">
+          <ZoomControls :graph="graph" @fitToContent="handleFitToContent" @centerCanvas="handleCenterCanvas" />
         </div>
         <!-- 缩略图 - 画布右下角 -->
         <MinimapPanel ref="minimapPanel" v-if="graph" :graph="graph" />
       </div>
 
       <!-- 右面板拖拽手柄 -->
-      <div class="resize-handle right-handle" @mousedown="startResize('right', $event)" />
+      <div v-show="!viewMode" class="resize-handle right-handle" @mousedown="startResize('right', $event)" />
 
       <!-- 右侧属性面板 -->
-      <div class="property-panel" :style="{ width: propertyPanelWidth + 'px' }">
+      <div v-show="!viewMode" class="property-panel" :style="{ width: propertyPanelWidth + 'px' }">
         <div class="panel-title">属性面板</div>
         <div v-if="selectedNodeId" class="node-properties">
           <div class="property-item">
@@ -183,7 +198,8 @@
         <span>缩放: {{ zoomPercent }}%</span>
       </div>
       <div class="status-right">
-        <span>快捷键: Delete删除 | Ctrl+C复制 | Ctrl+V粘贴 | Ctrl+Z撤销 | Ctrl+Shift+Z重做</span>
+        <span v-if="viewMode">仅支持缩放、平移画布，不可编辑</span>
+        <span v-else>快捷键: Delete删除 | Ctrl+C复制 | Ctrl+V粘贴 | Ctrl+Z撤销 | Ctrl+Shift+Z重做</span>
       </div>
     </div>
 
@@ -311,6 +327,30 @@
         <el-button size="small" type="primary" @click="saveDataEntry">保存</el-button>
       </span>
     </el-dialog>
+
+    <!-- 节点数据查看 Dialog（查看模式下只读展示） -->
+    <el-dialog :title="viewDataNodeLabel + ' - 数据查看'" :visible.sync="viewDataVisible" width="520px" :close-on-click-modal="false">
+      <div v-if="viewDataFields.length === 0" class="empty-tip">该节点暂无自定义数据</div>
+      <el-form v-else label-width="80px" size="small">
+        <el-form-item v-for="(field, index) in viewDataFields" :key="index" :label="field.label || field.key">
+          <el-tag v-if="viewDataForm[field.key] === '' || viewDataForm[field.key] === undefined || viewDataForm[field.key] === null" size="mini">未填写</el-tag>
+          <span v-else-if="field.type === 'text' || field.type === 'textarea'">{{ viewDataForm[field.key] }}</span>
+          <el-date-picker v-else-if="field.type === 'date'" :value="viewDataForm[field.key]" disabled style="width:100%" />
+          <el-select v-else-if="field.type === 'select'" :value="viewDataForm[field.key]" disabled style="width:100%">
+            <el-option v-for="(opt, oi) in (field.options || [])" :key="oi" :label="opt.label" :value="opt.value" />
+          </el-select>
+          <el-radio-group v-else-if="field.type === 'radio'" :value="viewDataForm[field.key]">
+            <el-radio v-for="(opt, oi) in (field.options || [])" :key="oi" :label="opt.value">{{ opt.label }}</el-radio>
+          </el-radio-group>
+          <el-checkbox-group v-else-if="field.type === 'checkbox'" :value="viewDataForm[field.key]">
+            <el-checkbox v-for="(opt, oi) in (field.options || [])" :key="oi" :label="opt.value">{{ opt.label }}</el-checkbox>
+          </el-checkbox-group>
+        </el-form-item>
+      </el-form>
+      <span slot="footer">
+        <el-button size="small" @click="viewDataVisible = false">关闭</el-button>
+      </span>
+    </el-dialog>
   </div>
 </template>
 
@@ -383,6 +423,8 @@ export default {
       // 撤销/重做可用状态
       canUndo: false,
       canRedo: false,
+      // 查看/编辑模式切换
+      viewMode: false,
       // 全局节点下拉菜单状态（脱离 SVG 层叠上下文）
       nodeMenuVisible: false,
       nodeMenuX: 0,
@@ -400,7 +442,13 @@ export default {
       dataEntryDialogVisible: false,
       dataEntryNodeId: '',
       dataEntryFields: [],
-      dataEntryForm: {}
+      dataEntryForm: {},
+      // 查看数据 Dialog（查看模式下只读展示）
+      viewDataVisible: false,
+      viewDataNodeId: '',
+      viewDataNodeLabel: '',
+      viewDataFields: [],
+      viewDataForm: {}
     }
   },
 
@@ -612,6 +660,8 @@ export default {
     bindKeyboard() {
       this._onKeyDown = (e) => {
         if (!this.graph) return
+        // 查看模式下禁用所有快捷键
+        if (this.graph.isViewMode) return
 
         // 忽略在输入框中的按键
         const tag = e.target.tagName.toLowerCase()
@@ -723,6 +773,9 @@ export default {
           break
         case 'copy':
           this.handleCopyNode(nodeData)
+          break
+        case 'viewData':
+          this.openViewDataDialog(nodeData.id)
           break
         default:
           console.log('未知操作:', action)
@@ -1303,10 +1356,6 @@ export default {
       }).catch(() => {})
     },
 
-    handleRun() {
-      this.$message.info('运行功能开发中...')
-    },
-
     // ===================== 自定义数据操作 =====================
 
     /**
@@ -1465,6 +1514,32 @@ export default {
       this.dataEntryNodeId = ''
       this.dataEntryFields = []
       this.dataEntryForm = {}
+    },
+
+    /**
+     * 查看数据（查看模式下的只读展示）
+     */
+    openViewDataDialog(nodeId) {
+      const node = this.graph ? this.graph.getCellById(nodeId) : null
+      if (!node || !node.isNode()) return
+
+      const data = getNodeData(node)
+      const fields = data.customFields || []
+      const customData = data.customData || {}
+
+      // 构建只读表单数据
+      this.viewDataFields = fields.filter(f => f.key && f.key.trim())
+      this.viewDataForm = {}
+      this.viewDataNodeId = nodeId
+      this.viewDataNodeLabel = data.label || '未命名'
+      this.viewDataFields.forEach(field => {
+        if (field.type === 'checkbox') {
+          this.viewDataForm[field.key] = customData[field.key] || []
+        } else {
+          this.viewDataForm[field.key] = customData[field.key] || ''
+        }
+      })
+      this.viewDataVisible = true
     },
 
     /**
@@ -1705,6 +1780,35 @@ export default {
       if (!this.graph) return
       this.nodeCount = this.graph.getNodes().length
       this.edgeCount = this.graph.getEdges().length
+    },
+
+    // ===================== 查看/编辑模式切换 =====================
+
+    /**
+     * 切换查看/编辑模式
+     * 查看模式：仅支持缩放、平移画布，不可编辑任何元素
+     * 编辑模式：完整编辑能力
+     */
+    toggleViewMode() {
+      if (!this.graph) return
+      this.viewMode = !this.viewMode
+      this.graph.isViewMode = this.viewMode
+
+      if (this.viewMode) {
+        // 进入查看模式：清除选中状态，关闭框选（防止框选误操作），保留平移
+        this.selectedNodeId = null
+        this.editLabel = ''
+        this.rubberBandActive = false
+        // 注意：不调用 enablePanning/disablePanning，否则 X6 3.x 会重建容器导致 SVG 丢失
+        // graph.isViewMode 已经在 graphHelper.js 的事件守卫中生效
+        this.$message.info('已进入查看模式，仅支持缩放、平移画布')
+      } else {
+        // 进入编辑模式：重新计算画布尺寸（面板宽度恢复后需要通知 X6）
+        this.$nextTick(() => {
+          if (this.graph) this.graph.resize()
+        })
+        this.$message.info('已进入编辑模式')
+      }
     }
   },
 
@@ -1825,33 +1929,36 @@ export default {
   color: #333;
 }
 
-/* 画布容器 */
-.graph-container {
+/* 画布容器 + overlay wrapper */
+.canvas-wrapper {
   flex: 1;
   position: relative;
   overflow: hidden;
-  background: #fff;
 }
 
-/* 拖拽调整宽度手柄 */
-.resize-handle {
-  width: 4px;
-  cursor: col-resize;
-  background: transparent;
-  transition: background 0.2s;
-  flex-shrink: 0;
-  z-index: 5;
+/* 画布本体 */
+.graph-container {
+  width: 100%;
+  height: 100%;
 }
 
-.resize-handle:hover,
-.resize-handle:active {
-  background: #5F95FF;
+/* X6 SVG 层始终在 overlay 下方 */
+.canvas-wrapper svg {
+  z-index: 0 !important;
 }
 
 /* 缩放控件 - 画布左下角 */
-.zoom-controls-wrapper {
+.zoom-controls-floating {
   position: absolute;
   left: 12px;
+  bottom: 12px;
+  z-index: 100;
+}
+
+/* 缩略图 - 画布右下角 */
+.minimap-panel {
+  position: absolute;
+  right: 12px;
   bottom: 12px;
   z-index: 100;
 }
