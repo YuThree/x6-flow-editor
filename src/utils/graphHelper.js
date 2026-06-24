@@ -128,6 +128,7 @@ export function createGraph(container) {
       max: 2
     },
     connecting: {
+      enabled: true,       // 查看模式下会通过 viewMode 变化动态关闭
       // manhattan 智能路由：自动绕开所有节点的正交折线
       router: {
         name: 'manhattan',
@@ -179,7 +180,7 @@ export function createGraph(container) {
       enabled: true,
       multiple: true,
       rubberband: false,   // 默认关闭框选，由工具栏按钮控制
-      movable: true,
+      movable: true,       // 框选时是否可同时移动选中元素
       showNodeSelectionBox: false,
       showEdgeSelectionBox: false
     }
@@ -221,6 +222,81 @@ export function createGraph(container) {
   //   pageVisible: false,
   //   pageBreak: false
   // }))
+
+  // 查看模式状态控制：在查看模式下禁用节点选中、拖动、连线创建
+  const applyViewMode = () => {
+    const isView = graph.isViewMode
+    console.log('[graphHelper] applyViewMode called, isView=' + isView)
+    if (isView) {
+      // 禁用 selection 插件：不能选中、不能框选、不能拖拽选中元素
+      graph.disableSelection()
+      // 动态设置 interacting.nodeMovable 为函数，实时检查 isViewMode
+      // 这样 X6 的 startNodeDragging 会在每次拖动时检查 can('nodeMovable')
+      graph.options.interacting = graph.options.interacting || {}
+      graph.options.interacting.nodeMovable = () => !graph.isViewMode
+      console.log('[graphHelper] set nodeMovable = function')
+      // 进入查看模式：为所有节点快照当前位置
+      graph.getNodes().forEach(node => {
+        const pos = node.getPosition()
+        if (pos) {
+          node._savedX = pos.x
+          node._savedY = pos.y
+        }
+      })
+    } else {
+      // 启用 selection 插件
+      graph.enableSelection()
+      // 恢复为 true（允许所有节点拖动）
+      if (graph.options.interacting) {
+        graph.options.interacting.nodeMovable = true
+      }
+      console.log('[graphHelper] set nodeMovable = true')
+      // 退出查看模式：清除 _savedX 标记
+      graph.getNodes().forEach(node => {
+        delete node._savedX
+        delete node._savedY
+      })
+    }
+    // 触发画布自适应重绘
+    graph.resize()
+  }
+
+  // 将 applyViewMode 挂载到 graph 实例上，供外部调用
+  // 初始状态：编辑模式，清除 _savedX 标记
+  graph.getNodes().forEach(node => {
+    delete node._savedX
+    delete node._savedY
+  })
+  graph.applyViewMode = applyViewMode
+
+  // 初始应用查看模式状态
+  applyViewMode()
+
+  // 查看模式下阻止节点被拖动：在拖动过程中实时还原位置
+  // X6 3.x 中节点拖动触发 cell:change:position 事件，用 history.ignore 包裹还原操作避免进入撤销栈
+  graph.on('cell:change:position', ({ cell }) => {
+    if (graph.isViewMode && cell.isNode() && cell._savedX != null) {
+      const pos = cell.getPosition()
+      if (pos && (pos.x !== cell._savedX || pos.y !== cell._savedY)) {
+        if (graph.history && typeof graph.history.ignore === 'function') {
+          graph.history.ignore(() => {
+            cell.setPosition(cell._savedX, cell._savedY)
+          })
+        }
+      }
+    }
+  })
+
+  // 在节点开始拖动时快照位置
+  graph.on('cell:mousedown', ({ cell }) => {
+    if (graph.isViewMode && cell.isNode()) {
+      const pos = cell.getPosition()
+      if (pos) {
+        cell._savedX = pos.x
+        cell._savedY = pos.y
+      }
+    }
+  })
 
   // 连接桩显示/隐藏（全局事件，比 node.on 更可靠）
   // X6 3.x 中通过 setPortProp 修改端口属性来控制显示/隐藏

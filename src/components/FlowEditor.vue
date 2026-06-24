@@ -581,6 +581,11 @@ export default {
 
       // 节点选中
       this.graph.on('node:selected', ({ node }) => {
+        if (this.graph.isViewMode) {
+          // 查看模式下立即清除选中
+          this.graph.resetSelection()
+          return
+        }
         this.selectedNodeId = node.id
         this.editLabel = getNodeData(node).label || ''
         this.updateSelectedNodePos(node)
@@ -601,6 +606,13 @@ export default {
         this.selectedNodeId = null
         this.editLabel = ''
         this.closeNodeMenu()
+      })
+
+      // cell 选中（连线选中）— 查看模式下立即清除
+      this.graph.on('cell:selected', () => {
+        if (this.graph.isViewMode) {
+          this.graph.resetSelection()
+        }
       })
 
       // 节点删除
@@ -640,6 +652,7 @@ export default {
 
       // 节点双击编辑标签
       this.graph.on('node:dblclick', ({ node }) => {
+        if (this.graph.isViewMode) return
         this.selectedNodeId = node.id
         this.editLabel = getNodeData(node).label || ''
         this.$nextTick(() => {
@@ -650,6 +663,7 @@ export default {
 
       // 连线单击，打开样式编辑弹窗
       this.graph.on('edge:click', ({ edge }) => {
+        if (this.graph.isViewMode) return
         this.openEdgeStyleDialog(edge)
       })
     },
@@ -1795,15 +1809,20 @@ export default {
       this.graph.isViewMode = this.viewMode
 
       if (this.viewMode) {
-        // 进入查看模式：清除选中状态，关闭框选（防止框选误操作），保留平移
+        // 进入查看模式：清除选中状态
         this.selectedNodeId = null
         this.editLabel = ''
         this.rubberBandActive = false
-        // 注意：不调用 enablePanning/disablePanning，否则 X6 3.x 会重建容器导致 SVG 丢失
-        // graph.isViewMode 已经在 graphHelper.js 的事件守卫中生效
+        // 调用 graphHelper 中的 applyViewMode 禁用 selection 插件
+        if (this.graph.applyViewMode) {
+          this.graph.applyViewMode()
+        }
         this.$message.info('已进入查看模式，仅支持缩放、平移画布')
       } else {
-        // 进入编辑模式：重新计算画布尺寸（面板宽度恢复后需要通知 X6）
+        // 进入编辑模式：恢复编辑能力，重新计算画布尺寸
+        if (this.graph.applyViewMode) {
+          this.graph.applyViewMode()
+        }
         this.$nextTick(() => {
           if (this.graph) this.graph.resize()
         })

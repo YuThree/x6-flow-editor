@@ -43,12 +43,13 @@ cd x6-flow-editor && npm install && npm run dev   # → http://localhost:8080
 - **自定义数据录入**：节点右键"编辑"弹框，按 `customFields` 配置动态渲染
 - **导入导出**：融合为一个 JSON 弹框
 - **复制粘贴**：节点/连线完整还原（含 edge 样式、路径）
+- **编辑/查看模式**：`FlowEditor.viewMode` 标志位，切换时 `graph.isViewMode = true/false`，所有事件钩子统一 guard 检查；编辑按钮在查看模式下隐藏
+- **查看数据**：查看模式下右键节点→"查看数据"，弹出只读表单展示 `customFields` / `customData`
 
 ### 待开发 / 未完成
 
 1. **左侧基础节点动态新增** — 目前 `sampleNodes` 写死
 2. **撤销操作批量还原** — 多节点/连线粘贴时逐条进撤销栈
-3. **只读/编辑模式切换** — 支持切换画布为只读模式（不可编辑节点/连线）和编辑模式
 
 ### 配置要点
 
